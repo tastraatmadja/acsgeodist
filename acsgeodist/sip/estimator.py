@@ -2629,6 +2629,9 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                         hst1pass = table.hstack([ascii.read(hst1passFile, format='csv'),
                                                  ascii.read(addendumFilename, format='csv')])
 
+                        ## Remove the xPred, yPred, xRef, and yRef columns
+                        hst1pass.remove_columns(['xPred', 'yPred', 'xRef', 'yRef'])
+
                         ## Add new columns and assign default values
                         hst1pass['xCorr'] = np.nan  ## SIP-corrected coordinates in the xy detector frame
                         hst1pass['yCorr'] = np.nan
@@ -2784,21 +2787,25 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             for p in self.splineParsIndices_B[jjj]:
                                 thisCoeffsB[p, 0] = Xt @ self._getSplineCoeffs(p, 1, chip, df_spline_coeffs)
 
-                            CX, CY, R = sip.getCXCYCoeffsFromABCoeffs(thisCoeffsA.flatten(), thisCoeffsB.flatten())
-
                             xPred = np.matmul(X * scalerArray, thisCoeffsA).flatten()
                             yPred = np.matmul(X * scalerArray, thisCoeffsB).flatten()
 
-                            xCorners = np.matmul(XXCorners * scalerArray, thisCoeffsA).flatten()
-                            yCorners = np.matmul(XXCorners * scalerArray, thisCoeffsB).flatten()
+                            ## Extract the linear matrix that perform the affine transform from XY detector frame into V2-V3
+                            ## focal plane frame.
+                            CX, CY, R = sip.getCXCYCoeffsFromABCoeffs(thisCoeffsA.flatten(), thisCoeffsB.flatten())
 
                             hst1pass['uPred'][selection] = xPred
                             hst1pass['vPred'][selection] = yPred
                             hst1pass['du'][selection]    = hst1pass['uRef'][selection] - xPred
                             hst1pass['dv'][selection]    = hst1pass['vRef'][selection] - yPred
 
-                            hst1pass['xCorr'][selection] = np.matmul(X * scalerArray, CX).flatten()
-                            hst1pass['yCorr'][selection] = np.matmul(X * scalerArray, CY).flatten()
+                            ## Now we calculate the SIP-corrected coordinates and store them in the table
+                            hst1pass['xCorr'][selection] = ((X * scalerArray) @ CX).flatten()
+                            hst1pass['yCorr'][selection] = ((X * scalerArray) @ CY).flatten()
+
+                            ## Do the same for the corners
+                            xCorners = np.matmul(XXCorners * scalerArray, thisCoeffsA).flatten()
+                            yCorners = np.matmul(XXCorners * scalerArray, thisCoeffsB).flatten()
 
                             alpha0Im = float(hdu.header['CRVAL1'])
                             delta0Im = float(hdu.header['CRVAL2'])
@@ -2862,8 +2869,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                     ## Apply the CD Matrix to all sources in the chip, in order to obtain the new normal coordinates
                                     selectionChip = hst1pass['k'] == chip
 
-                                    H, _ = sip.buildModel(hst1pass['xPred'][selectionChip].value,
-                                                          hst1pass['yPred'][selectionChip].value,
+                                    H, _ = sip.buildModel(hst1pass['xCorr'][selectionChip].value,
+                                                          hst1pass['yCorr'][selectionChip].value,
                                                           1)
 
                                     ## Calculate the normal coordinates Xi, Eta and assign them to the table
@@ -2966,7 +2973,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                             self._writeData(rootname, filterName, chip, t_acs.decimalyear, pa_v3, orientat, vaFactor, tExp,
                                             posTarg1, posTarg2, 0, nStars0, nStars, rmsX, rmsY, rmsXi, rmsEta,
-                                            alpha0Im, delta0Im, CDMatrix, thisCoeffsA.flatten(), thisCoeffsA.flatten(),
+                                            alpha0Im, delta0Im, CDMatrix, thisCoeffsA.flatten(), thisCoeffsB.flatten(),
                                             CX.flatten(), CY.flatten(), R)
 
                             ## print("RESIDUALS FOR {0:s}".format(chipTitle))

@@ -3,7 +3,7 @@ import os
 from acsgeodist.tools import sip
 from acsgeodist import acsconstants
 import pandas as pd
-def readFitResults(fitResultsFilename, pOrder):
+def readFitResults(fitResultsFilename, pOrder, sep=','):
     columns = ['rootname', 'chip', 'time', 'pa_v3', 'orientat', 'vaFactor', 'tExp', 'posTarg1', 'posTarg2',
                'nIterTotal', 'nStars', 'rmsXi', 'rmsEta', 'crval1', 'crval2', 'cd11', 'cd12', 'cd21', 'cd22']
 
@@ -20,10 +20,10 @@ def readFitResults(fitResultsFilename, pOrder):
     if hasattr(fitResultsFilename, '__iter__'):
         df_fitResults = []
         for filename in fitResultsFilename:
-            df_fitResults.append(pd.read_csv(filename, sep='\s+', header=None, comment='#', names=columns))
+            df_fitResults.append(pd.read_csv(filename, sep=sep, comment='#', names=columns))
         return pd.concat(df_fitResults)
     else:
-        return pd.read_csv(fitResultsFilename, sep='\s+', header=None, comment='#', names=columns)
+        return pd.read_csv(fitResultsFilename, sep=sep, header=None, comment='#', names=columns)
 
 def readHST1PassFile(hst1passFilename, detector='WFC', swap_chip_number=False):
     if (detector == 'WFC'):
