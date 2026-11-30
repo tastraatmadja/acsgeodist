@@ -284,6 +284,8 @@ class SIPEstimator:
 
                     print("CHIP:", chipTitle, "P_ORDER:", pOrder, "N_STARS:", nData)
 
+                    ## Here the sky coordinates are corrected by aberration (VAFACTOR) because we want
+                    ## these sky coordinates as observed by the detector
                     xi  = self.refCat.iloc[refStarIdx]['xt'].values / vaFactor
                     eta = self.refCat.iloc[refStarIdx]['yt'].values / vaFactor
 
@@ -700,8 +702,8 @@ class SIPEstimator:
 
                     refStarIdx = hst1pass[selection]['refCatIndex'].value
 
-                    xiRef  = self.refCat.iloc[refStarIdx]['xt'] / vaFactor
-                    etaRef = self.refCat.iloc[refStarIdx]['yt'] / vaFactor
+                    uRef = self.refCat.iloc[refStarIdx]['xt'] / vaFactor
+                    vRef = self.refCat.iloc[refStarIdx]['yt'] / vaFactor
 
                     XC = hst1pass['X'][selection] - self.X0
                     YC = hst1pass['Y'][selection] - self.Y0[jj]
@@ -758,17 +760,17 @@ class SIPEstimator:
                         sy   = dys[iiii]
                         roll = rolls[iiii]
 
-                        xiRef, etaRef = coords.shift_rotate_coords(xiRef, etaRef, sx, sy, roll)
+                        uRef, vRef = coords.shift_rotate_coords(uRef, vRef, sx, sy, roll)
 
-                    xiPred  = np.matmul(X * scalerArray, coeffs[0::2])
-                    etaPred = np.matmul(X * scalerArray, coeffs[1::2])
+                    uPred = np.matmul(X * scalerArray, coeffs[0::2])
+                    vPred = np.matmul(X * scalerArray, coeffs[1::2])
 
-                    hst1pass['uPred'][selection] = xiPred
-                    hst1pass['vPred'][selection] = etaPred
-                    hst1pass['uRef'][selection] = xiRef
-                    hst1pass['vRef'][selection] = etaRef
-                    hst1pass['du'][selection] = xiRef - xiPred
-                    hst1pass['dv'][selection] = etaRef - etaPred
+                    hst1pass['uPred'][selection] = uPred
+                    hst1pass['vPred'][selection] = vPred
+                    hst1pass['uRef'][selection] = uRef
+                    hst1pass['vRef'][selection] = vRef
+                    hst1pass['du'][selection] = uRef - uPred
+                    hst1pass['dv'][selection] = vRef - vPred
                     hst1pass['retained'][indices] = True
                     hst1pass['weights'][indices.flatten()] = weights.flatten()
 
@@ -827,9 +829,10 @@ class SIPEstimator:
                         self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef, pqr0Im)
 
                         ## The reference coordinates used for regression of the CD matrix is relative to the current
-                        ## CRVAL1, CRVAL2 coordinates
-                        xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values  * u.arcsec).to(u.deg) / vaFactor
-                        etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg) / vaFactor
+                        ## CRVAL1, CRVAL2 coordinates. No corrections due to aberration (VAFACTOR) because we
+                        ## want the transformation straight to the sky!
+                        xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values  * u.arcsec).to(u.deg)
+                        etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg)
 
                         ## Store the reference coordinates back in pixel scale
                         hst1pass['xiRef'][selection] = xiRef.to_value(u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
@@ -1053,7 +1056,7 @@ class SIPEstimator:
                 print("Final table written to", outTableFilename)
 
                 ## Calculate the normal coordinates of ALL the reference stars. We calculate the normal coordinates
-                ## relative to the the normal triad of the reference catalogue's central point...
+                ## relative to the normal triad of the reference catalogue's central point...
                 self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef, coords.getNormalTriad(c0))
 
                 ## ...then we extract the values and convert them to pixels
@@ -2826,8 +2829,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                             nStars = refStarIdx.size
 
-                            hst1pass['xiRef'][selection]  = self.refCat.iloc[refStarIdx]['xt'].values / vaFactor
-                            hst1pass['etaRef'][selection] = self.refCat.iloc[refStarIdx]['yt'].values / vaFactor
+                            hst1pass['xiRef'][selection]  = self.refCat.iloc[refStarIdx]['xt'].values
+                            hst1pass['etaRef'][selection] = self.refCat.iloc[refStarIdx]['yt'].values
 
                             CDMatrix = np.full((2, 3), np.nan)
 
@@ -2840,9 +2843,10 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                                                              pqr0Im)
 
                                     ## The reference coordinates used for regression of the CD matrix is relative to the current
-                                    ## CRVAL1, CRVAL2 coordinates
-                                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values  * u.arcsec).to(u.deg) / vaFactor
-                                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg) / vaFactor
+                                    ## CRVAL1, CRVAL2 coordinates. No corrections due to aberration (VAFACTOR) because we
+                                    ## want the transformation straight to the sky!
+                                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values  * u.arcsec).to(u.deg)
+                                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg)
 
                                     ## Store the reference coordinates back in pixel scale
                                     hst1pass['xiRef'][selection] = xiRef.to_value(
