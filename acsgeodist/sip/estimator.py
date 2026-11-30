@@ -125,15 +125,15 @@ class SIPEstimator:
             print("INDIVIDUAL CHIP ZERO POINT = FALSE. ZERO POINT FOR CHIP 2 IS MEASURED RELATIVE TO CHIP 1.")
 
     def processHST1PassFile(self, pOrder, hst1passFile, imageFilename, addendumFilename=None, detectorName='WFC',
-                            outDir='.', individualZP=None, rotate='orientat', **kwargs):
+                            outDir='.', individualZP=None, own_d2imtable=None, rotate='orientat', **kwargs):
         if (addendumFilename is None):
             addendumFilename = hst1passFile.replace('.csv', '_addendum.csv')
         if (individualZP is not None):
             self.individualZP = individualZP
         if (rotate is not None):
             self.rotate = rotate.lower()
-        else:
-            self.rotate = None
+        if (own_d2imtable is not None):
+            self.own_d2imtable = own_d2imtable
 
         if (not self.individualZP):
             print("INDIVIDUAL CHIP ZERO POINT = FALSE. ZERO POINT FOR CHIP 2 IS MEASURED RELATIVE TO CHIP 1.")
