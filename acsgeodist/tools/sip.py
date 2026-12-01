@@ -32,21 +32,21 @@ def getUpperTriangularIndex(i, j):
 Return the lower triangular index of a square matrix with any size 
 Example below for n = 5, the p index for any given m,n index will
 be as the following:
- * ---+-----
- *  0 |  0 |  
- * ---+----+-----
- *  1 |  2 |  1 |
- * ---+----+----+-----
- *  2 |  5 |  4 |  3 |
- * ---+----+----+----+-----
- *  3 |  9 |  8 |  7 |  6 |
- * ---+----+----+----+----------
- *  4 | 14 | 13 | 12 | 11 | 10 |
+ * i\j|  0 |  1 |  2 |  3 |  4 |
+ * ---+----+----+----+----+----|
+ *  0 |  0 |  1 |  2 |  3 |  4 |
  * ---+----+----+----+----+-----
- * m/n|  0 |  1 |  2 |  3 |  4 |
+ *  1 |  5 |  6 |  7 |  8 |
+ * ---+----+----+----+-----
+ *  2 |  9 | 10 | 11 |
+ * ---+----+----+-----
+ *  3 | 12 | 13 |
+ * ---+----+-----
+ *  4 | 14 |
+ * ---------
 '''
-def getLowerTriangularIndex(m, n):
-    return int(getUpperTriangularMatrixNumberOfElements(m+1) - n - 1)
+def getLowerTriangularIndex(i, j, n):
+    return int(n * i + j - getUpperTriangularMatrixNumberOfElements(i))
 
 '''
 Given an upper triangular index p, return the Cantor pair of integers

@@ -8,20 +8,29 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.time import Time
-from astroquery.gaia import Gaia
+from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
+import multiprocessing as mp
 import numpy as np
 import pandas as pd
 from scipy import linalg, sparse, stats
+from sklearn.neighbors import KDTree
 from sklearn.linear_model import LinearRegression
+import warnings
+from erfa import ErfaWarning
+
+warnings.filterwarnings("ignore", category=ErfaWarning)
 
 from acsgeodist import acsconstants
-from acsgeodist.tools import astro, coords, reader, sip, stat
-from acsgeodist.tools.time import convertTime
+from acsgeodist.tools import astro, coords, reader, sip, stat, time as timetools
 
 N_WRITE = 100
 
 MIN_N_OBS = 3
+
+MAX_N_MODEL = 3
+
+MIN_TIME_RANGE_WRITE = 10.0
 
 ONE_SIGMA   = 68.2689492
 THREE_SIGMA = 99.7300204
@@ -41,10 +50,11 @@ MIN_RUWE = 0.8
 MAX_RUWE = 1.2
 
 class SourceCollector:
-    def __init__(self, wcsRef, c0, qMin=None, qMax=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None, max_sep=None,
-                 min_n_epoch=None, min_n_obs=None, min_t_range=1.0, tRef=Time(2016.00, format='jyear', scale='tcb')):
-        self.qMin              = 1.e-6
-        self.qMax              = 0.5
+    def __init__(self, wcsRef, c0, q_min=None, q_max=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None,
+                 max_sep=None, min_n_epoch=None, min_n_obs=None, min_time_range=10.0, rewrite_obsdata=True,
+                 max_n_model=2, update_weights=True, tRef=Time(2016.00, format='jyear', scale='tcb')):
+        self.q_min             = 1.e-6
+        self.q_max             = 0.5
         self.min_t_exp         = 99.0
         self.min_n_stars       = 10000
         self.max_pos_targs     = np.inf
@@ -57,12 +67,11 @@ class SourceCollector:
         self.wcsRef            = deepcopy(wcsRef)
         self.c0                = deepcopy(c0)
         self.pqr0              = coords.getNormalTriad(self.c0)
-        self.reg               = LinearRegression(fit_intercept=False, copy_X=False)
 
-        if (qMin is not None):
-            self.qMin = qMin
-        if (qMax is not None):
-            self.qMax = qMax
+        if (q_min is not None):
+            self.q_min = q_min
+        if (q_max is not None):
+            self.q_max = q_max
         if (min_t_exp is not None):
             self.min_t_exp = min_t_exp
         if (min_n_stars is not None):
@@ -75,13 +84,440 @@ class SourceCollector:
             self.min_n_epoch = min_n_epoch
         if (min_n_obs is not None):
             self.min_n_obs = min_n_obs
-        if (min_t_range is not None):
-            self.min_t_range = min_t_range
+        if (min_time_range is not None):
+            self.min_time_range = min_time_range
+        else:
+            self.min_time_range = MIN_TIME_RANGE_WRITE
+        if (max_n_model is not None):
+            self.max_n_model = max_n_model
+        else:
+            self.max_n_model = MAX_N_MODEL
+        if (update_weights is not None):
+            self.update_weights = update_weights
+        else:
+            self.update_weights = True
+        if (rewrite_obsdata is not None):
+            self.rewrite_obsdata = rewrite_obsdata
+        else:
+            self.rewrite_obsdata = True
 
-    def collectIndividualSources(self, fitSummaryTableFilenames, residsFilenames, pOrder=5, outDir='./'):
-        if not os.path.exists(outDir):
-            os.makedirs(outDir)
 
+    def collectIndividualSources(self, fit_summary_table_filenames, resids_filenames, pOrder=5, outdir='./',
+                                 verbose=False, write_tmp_obsdata=False, nCPUs=-1):
+        if not os.path.exists(outdir):
+            os.makedirs(outdir)
+
+        n_files = len(resids_filenames)
+
+        print("NUMBER OF FILES:", n_files)
+
+        all_obsdata_filename = '{0:s}/individualObservations.h5'.format(outdir)
+        refcat_filename = '{0:s}/PPMPLXCatalogue.csv'.format(outdir)
+        obsdata_outdir = '{0:s}/obs_data'.format(outdir)
+
+        if ((not os.path.exists(all_obsdata_filename)) or (not os.path.exists(refcat_filename))):
+            start_time_all = time.time()
+
+            cat = None
+            df_cat = None
+            obsData = []
+
+            nFilesTotal = 0
+            nRowsTotal = 0
+            tMin, tMax = +np.inf, -np.inf
+            timeRange = 0.0
+
+            progstar_index = -1
+
+            print("Collecting sources...")
+            file_dict = {}
+            obsData_by_file = []
+
+            df_fit = pd.concat([pd.read_csv(fit_summary_table_filename, comment="#") for fit_summary_table_filename in
+                                fit_summary_table_filenames], ignore_index=True)
+
+            for i_file, resids_filename in enumerate(resids_filenames):
+                start_time_read = time.time()
+                rootname = os.path.basename(resids_filename).split('_')[0]
+
+                if verbose:
+                    print("{0:d}/{1:d}: {2:s}".format((i_file+1), n_files, rootname), end=' ')
+
+                obsData_by_file.append([])
+                file_dict[i_file] = rootname
+
+                df_coeffs = df_fit[df_fit['rootname'].str.contains(rootname) & (df_fit['chip'] == 2)]
+
+                tObs = Time(df_coeffs['time'].values[0], format='decimalyear', scale='ut1')
+                tExp = df_coeffs['tExp'].values[0]
+                vaFactor = df_coeffs['vaFactor'].values[0]
+                nStars = df_coeffs['nStars1'].values[0]
+                posTarg1 = df_coeffs['posTarg1'].values[0]
+                posTarg2 = df_coeffs['posTarg2'].values[0]
+                posTarg = np.sqrt(posTarg1 ** 2 + posTarg2 ** 2)
+
+                time_tcb = tObs.tcb.decimalyear
+
+                process = (tExp > self.min_t_exp) and (nStars > self.min_n_stars) and (posTarg <= self.max_pos_targs)
+
+                if process:
+                    df = pd.read_csv(resids_filename)
+
+                    df['vafactor'] = vaFactor
+                    df['time_tcb'] = time_tcb
+                    df['rootname'] = rootname
+                    df['epoch_id'] = i_file
+
+                    ## c = SkyCoord(ra=df['alpha'].values * u.deg, dec=df['delta'].values * u.deg, frame='icrs')
+                    ## df['xi'], df['eta'] = wcsRef.wcs_world2pix(df['alpha'].values * u.deg, df['delta'].values * u.deg, 1)
+
+                    selection = (~df[['X', 'Y', 'xi', 'eta']].isna().any(axis=1)) & (df['q'] > self.q_min) & (
+                                df['q'] <= self.q_max)
+
+                    df = df.loc[selection].reset_index(drop=True)
+
+                    n_sources = len(df)
+
+                    if verbose:
+                        print(n_sources, end=' ')
+
+                    c = SkyCoord(ra=df['alpha'].values * u.deg, dec=df['delta'].values * u.deg, frame='icrs')
+
+                    xi, eta = coords.getNormalCoordinates(c, self.pqr0)
+
+                    df['xi'] = xi.to_value(u.arcsec)
+                    df['eta'] = eta.to_value(u.arcsec)
+
+                    if (time_tcb < tMin):
+                        tMin = time_tcb
+                    if (time_tcb > tMax):
+                        tMax = time_tcb
+
+                    timeRange = tMax - tMin
+
+                    ## Populate the reference catalog, names list, and observation data
+                    ## with the data from the first epochs
+                    if (len(obsData) <= 0):
+                        cat = SkyCoord(ra=c.ra, dec=c.dec, pm_ra_cosdec=np.zeros_like(c.ra.value) * u.mas / u.yr,
+                                       pm_dec=np.zeros_like(c.dec.value) * u.mas / u.yr,
+                                       obstime=Time([tObs.tcb.decimalyear for _ in c],
+                                                    format='decimalyear', scale='tcb'),
+                                       distance=1.0e+9 * u.pc, frame='icrs')
+
+                        obsData = [[df.iloc[[i]].copy(deep=True)] for i in range(n_sources)]
+                    else:
+                        catalog_obs = cat.apply_space_motion(tObs)
+
+                        ## Now we do cross-matching
+                        idx, d2d, _ = c.match_to_catalog_sky(catalog_obs)
+
+                        d2d_pix = (d2d / acsconstants.ACS_PLATESCALE).decompose()
+
+                        matches = self._match_and_remove_duplicates(idx, d2d_pix)
+
+                        ra_new = []
+                        dec_new = []
+                        time_new = []
+                        ## Cycle over the rows, matches, and the indices of the reference catalog
+                        for ii, (match, matchIdx) in enumerate(zip(matches, idx)):
+                            ## If it's a match, add to the reference catalog and the observation data
+                            if match:
+                                ## Append the new rows to the corresponding matching row(s).
+                                obsData[matchIdx].append(df.iloc[[ii]])
+                            else:
+                                ## Otherwise it is a new source
+                                obsData.append([df.iloc[[ii]]])
+
+                                ra_new.append(c[ii].ra.deg)
+                                dec_new.append(c[ii].dec.deg)
+                                time_new.append(tObs.tcb.decimalyear)
+
+                        ra_new = np.array(ra_new)
+                        dec_new = np.array(dec_new)
+                        time_new = np.array(time_new)
+
+                        if (ra_new.size > 0):
+                            ## Update the catalogs coordinates
+                            ## catalog = coordinates.concatenate([catalog, new_catalog])
+                            cat = astro.concatenateCatalogues(cat,
+                                                              SkyCoord(ra=ra_new * u.deg, dec=dec_new * u.deg,
+                                                                       pm_ra_cosdec=np.zeros_like(ra_new) * u.mas / u.yr,
+                                                                       pm_dec=np.zeros_like(dec_new) * u.mas / u.yr,
+                                                                       obstime=Time(time_new, format='decimalyear',
+                                                                                    scale='tcb'),
+                                                                       distance=1.0e+9 * u.pc, frame='icrs'))
+                    if verbose:
+                        elapsed_time = time.time() - start_time_read
+                        print("{0:d}, dt = {1:0.6f} yr, Elapsed time: {2:s}".format(len(obsData), timeRange,
+                                                                                    timetools.convertTime(elapsed_time)),
+                              end=' ')
+
+                if verbose:
+                    print()
+                if ((timeRange > self.min_time_range) or (i_file == (n_files - 1))):
+                    tMin, tMax = time_tcb, -np.inf
+
+                    obsData = [[pd.concat(this_obsdata, ignore_index=True).reset_index(drop=True)] for this_obsdata in obsData]
+
+                    if write_tmp_obsdata:
+                        print("Writing observation to a temporary file...")
+                        all_obsdata_filename_tmp = '{0:s}/individualObservations_tmp.h5'.format(outdir)
+                        with pd.HDFStore(all_obsdata_filename_tmp, 'w') as store:
+                            for i_source, this_obsData in enumerate(obsData):
+                                if (len(this_obsData[0]) >= self.min_n_obs):
+                                    store.append('ACS{0:09d}'.format(i_source), this_obsData[0], index=False,
+                                                 append=True, format='table', complevel=None,
+                                                 min_itemsize=64)
+                        print("Observation data written to {:s}".format(all_obsdata_filename_tmp))
+
+                    print("N_SOURCES (SO FAR):", len(cat), len(obsData), "Time range: {0:0.3f} yr".format(timeRange))
+                    print("Calculating proper motion while updating the reference catalog...")
+                    cat, df_cat, obsData = self.generate_astrometric_catalog(obsData, self.pqr0,
+                                                                             max_n_model=self.max_n_model,
+                                                                             update_weights=self.update_weights,
+                                                                             nCPUs=nCPUs)
+                    if write_tmp_obsdata:
+                        refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_tmp.csv'.format(outdir)
+                        df_cat.to_csv(refcat_filename_tmp)
+
+                '''
+                if (i_file >= 59):
+                    print(timeRange)
+                    return cat, d2d_pix, obsData, df_cat
+                ''';
+
+            this_min_n_obs = np.argmin([self.min_n_obs, df_cat.n_obs.max()])
+            print("MINIMUM NUMBER OF EPOCHS:", self.min_n_obs, this_min_n_obs, end=' ')
+
+            print(df_cat['n_epochs'].max())
+
+            selection = (df_cat['n_obs'] >= this_min_n_obs)
+
+            argsel = np.argwhere(selection).flatten()
+
+            print("Found {} eligible sources!".format(argsel.size))
+
+            ## Writing the reference catalog
+            df_cat.loc[argsel].to_csv(refcat_filename, index=False)
+
+            with pd.HDFStore(all_obsdata_filename, 'w') as store:
+                store.append("pqr0", pd.DataFrame(self.pqr0), index=False, append=True, complevel=None)
+                for source_idx, arg in enumerate(argsel):
+                    source_name = df_cat.loc[arg, 'source_name']
+
+                    obsData[arg]['source_idx']  = source_idx
+                    obsData[arg]['vafactor'] = obsData[arg]['vafactor'].map('{:0.16f}'.format)
+
+                    store.append(source_name, obsData[arg], index=False,
+                                 append=True, format='table', complevel=None,
+                                 min_itemsize=64)
+
+                    if self.rewrite_obsdata:
+                        for epoch_id, group in obsData[arg].groupby('epoch_id'):
+                            obsData_by_file[epoch_id].append(group)
+
+                    ## Drop the whole rows once they're flushed to save memory, but keep the dataframe header so later
+                    ## we can load them with new rows
+                    obsData[arg] = obsData[arg][0:0]
+
+            gc.collect()
+
+            if (not self.rewrite_obsdata):
+                elapsed_time = time.time() - start_time_all
+
+                print("ALL DONE! Elapsed time:", timetools.convertTime(elapsed_time))
+
+                return all_obsdata_filename, refcat_filename
+            else:
+                ## Rewriting observation data
+                print("Writing observation data to files...")
+                start_time_rewrite = time.time()
+
+                if (not os.path.exists(obsdata_outdir)):
+                    os.makedirs(obsdata_outdir)
+
+                obsdata_filenames = []
+                for i_file, resids_filename in enumerate(resids_filenames):
+                        base_name = file_dict[i_file]
+
+                        obsdata_filename = '{0:s}/{1:s}_resids.csv'.format(obsdata_outdir, base_name)
+
+                        if (len(obsData_by_file[i_file]) > 0):
+                            pd.concat(obsData_by_file[i_file], ignore_index=True).to_csv(obsdata_filename,
+                                                                                         index=False)
+                            obsdata_filenames.append(obsdata_filename)
+
+                print("Finished writing redistributed observation data into files! Elapsed time: {:s}".format(
+                    timetools.convertTime(time.time() - start_time_rewrite)))
+
+                gc.collect()
+
+                elapsed_time = time.time() - start_time_all
+
+                print("ALL DONE! Elapsed time:", timetools.convertTime(elapsed_time))
+                return all_obsdata_filename, refcat_filename, obsdata_filenames
+
+
+
+
+    def _init_worker(self, obsData, pqr0):
+        global _obsData
+        global _pqr0
+        _obsData = obsData
+        _pqr0 = pqr0
+
+    def _solveAstrometry(self, slice_input):
+        this_job_df_refcat = []
+        obsData_out = []
+        for this_obsdata in _obsData[slice_input]:
+            this_max_n_model = self.max_n_model
+            df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, max_n_model=this_max_n_model,
+                                                   min_dt=self.min_t_range, update_weights=self.update_weights)
+            this_job_df_refcat.append(df_cat)
+            obsData_out.append([df_obs])
+        return this_job_df_refcat, obsData_out
+
+    def generate_astrometric_catalog(self, obsData, pqr0, max_n_model=3, update_weights=True, nCPUs=-1):
+        if (nCPUs is None) or (nCPUs <= 0):
+            nCPUs = mp.cpu_count()
+
+        nSplit = nCPUs
+
+        print("Finding astrometric solution for {0:d} sources with {1:d} CPUs...".format(len(obsData),
+                                                                                         nSplit))
+        start_time = time.time()
+
+        delta = int(np.ceil(len(obsData) / nSplit))
+        tasks = [slice(i * delta, min((i + 1) * delta, len(obsData)), 1) for i in range(nSplit)]
+
+        df_refcat = []
+        obsData_tmp = []
+        context = mp.get_context("fork")
+        with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
+                                 initializer=self._init_worker,
+                                 initargs=(obsData, pqr0)) as executor:
+            for this_job_df_refcat, this_obsData in executor.map(self._solveAstrometry, tasks):
+                df_refcat.extend(this_job_df_refcat)
+                obsData_tmp.extend(this_obsData)
+
+        df_refcat = pd.concat(df_refcat, ignore_index=True)
+        obsData = obsData_tmp
+
+        print("Entry size:", len(df_refcat), len(obsData))
+
+        ## This part identifies duplicate sources and merge the obsdata. We do this by
+        ## Finding neighbors within 5 pixels from each other, merge the obsdata of these
+        ## neighboring sources, and remove the entries in the obsdata, reference catalog,
+        ## and the epoch measurements. Then we run the astrometric solution once more,
+        ## and add these new entries into existing obsdata list, reference catalog, and
+        ## epoch measurements
+
+        ## Find neighbors
+        c_ref = SkyCoord(ra=df_refcat['ra'].values * u.deg, dec=df_refcat['dec'].values * u.deg)
+
+        xi, eta = coords.getNormalCoordinates(c_ref, pqr0)
+
+        X = np.vstack([(xi / acsconstants.ACS_PLATESCALE).decompose().value,
+                       (eta / acsconstants.ACS_PLATESCALE).decompose().value]).T
+
+        tree = KDTree(X, leaf_size=100)
+
+        ## Cross-match the coordinates with themselves to find neighboring sources
+        ind, dist = tree.query_radius(X, r=self.max_sep, return_distance=True)
+        n_neighbors = np.array([indices.size for indices in ind])
+        argsel = np.argwhere(n_neighbors > 1).flatten()
+
+        if (argsel.size > 0):
+            print("Found {0:d} duplicates among {1:d} entries! Removing duplicates...".format(argsel.size,
+                                                                                              xi.size), end= ' ')
+            ## Build the list of indices to be removed, and merge duplicate obsdata
+            remove_list = set()
+            obsdata_to_be_merged = []
+            for i, primary_index in enumerate(argsel):
+                if (primary_index not in remove_list):
+                    neighbor_indices = ind[primary_index]
+                    ## print(primary_index, neighbor_indices, source_names)
+                    obsdata_to_be_merged.append([pd.concat([obsData[neighbor_index]
+                                                           for neighbor_index in neighbor_indices],
+                                                           ignore_index=True).reset_index(drop=True)])
+                    remove_list.update(neighbor_indices)
+
+            ## Rebuild the obsdata, epoch measurements, and reference catalog, removing duplicate
+            ## entries.
+            obsData = [[this_obsData] for i, this_obsData in enumerate(obsData) if i not in remove_list]
+            df_refcat = pd.concat([df_refcat.iloc[[i]] for i in range(len(df_refcat)) if i not in remove_list],
+                                  ignore_index=True)
+
+            ## Run the loop to calculate the astrometric solution on the new obsdata
+            n_merged = len(obsdata_to_be_merged)
+            delta = int(np.ceil(n_merged / nSplit))
+            tasks = [slice(i * delta, min((i + 1) * delta, n_merged), 1) for i in range(nSplit)]
+
+            df_refcat_to_add = []
+            obsdata_to_be_merged_tmp = []
+            with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
+                                     initializer=self._init_worker,
+                                     initargs=(obsdata_to_be_merged, pqr0)) as executor:
+                for this_job_df_refcat, this_obsData in executor.map(self._solveAstrometry, tasks):
+                    df_refcat_to_add.extend(this_job_df_refcat)
+                    obsdata_to_be_merged_tmp.extend(this_obsData)
+
+            obsdata_to_be_merged = obsdata_to_be_merged_tmp
+
+            df_refcat_to_add = pd.concat(df_refcat_to_add, ignore_index=True)
+
+            ## Merge the new entries for obsdata, epoch measurements, and reference catalog into
+            ## the existing ones
+            obsData.extend(obsdata_to_be_merged)
+            df_refcat = pd.concat([df_refcat, df_refcat_to_add], ignore_index=True)
+
+            print("New size of entries:", len(obsData), len(df_refcat))
+        else:
+            print("No duplicate found!")
+
+        ## Add more reason for a star to be unusable due to its high RMS
+        median_rms = df_refcat.loc[df_refcat['rms'] > 0, 'rms'].median()
+        unusable = (df_refcat['rms'] / median_rms) > 2.0
+        df_refcat.loc[unusable, 'problem'] = astro.RMS_TOO_LARGE
+        df_refcat.loc[unusable, 'usable'] = False
+
+        print("DONE! Elapsed time: {0:s}".format(timetools.convertTime(time.time() - start_time)))
+        return SkyCoord(ra=df_refcat[astro.PARAM_NAMES[0]].values * u.deg,
+                        dec=df_refcat[astro.PARAM_NAMES[1]].values * u.deg,
+                        pm_ra_cosdec=df_refcat[astro.PARAM_NAMES[2]].values * (u.mas / u.yr),
+                        pm_dec=df_refcat[astro.PARAM_NAMES[3]].values * (u.mas / u.yr),
+                        obstime=Time(df_refcat['ref_epoch'].values, format='decimalyear', scale='tcb'),
+                        distance=1.0e+9 * u.pc, frame='icrs'), df_refcat, obsData
+
+    def _match_and_remove_duplicates(self, idx, d2d_pix):
+        ## Select matching sources
+        matches = d2d_pix < self.max_sep
+
+        values, counts = np.unique(idx[matches], return_inverse=False, return_counts=True)
+
+        duplicates = values[counts > 1]
+
+        for duplicate in duplicates:
+            indices = np.argwhere(idx == duplicate).flatten()
+
+            best_match_indices = indices[np.argmin(d2d_pix[indices])]
+
+            indices = [index for index in indices if index != best_match_indices]
+            matches[indices] = False
+
+        return matches
+
+
+
+
+
+
+
+
+
+
+
+        '''
         timeBinFilename = '{0:s}/time_bins.csv'.format(outDir)
 
         df_fitResults = reader.readFitResults(fitSummaryTableFilenames, pOrder)
@@ -414,6 +850,7 @@ class SourceCollector:
         print("ALL DONE! Elapsed time:", convertTime(elapsedTime))
 
         return obsDataFilenameAll, nObsDataFilename
+        ''';
 
     def calculateAstrometricSolutions(self, obsDataFilename, nObsDataFilename, refPix_x=None, refPix_y=None,
                                       maxNModel=2, nIter=20, minNEpoch=None, minNObs=None, minDT=None,
@@ -639,7 +1076,7 @@ class SourceCollector:
 
                 if ((((i+1) % nPrint) == 0) and (i > 0)):
                     elapsedTime = time.time() - startTimeAll
-                    print("DONE PROCESSING {0:d} SOURCES! ELAPSED TIME: {1:s}".format(i + 1, convertTime(elapsedTime)))
+                    print("DONE PROCESSING {0:d} SOURCES! ELAPSED TIME: {1:s}".format(i + 1, timetools.convertTime(elapsedTime)))
 
                 '''
                 if (i > 500):
@@ -656,7 +1093,7 @@ class SourceCollector:
 
             elapsedTime = time.time() - startTimeAll
 
-            print("ALL DONE! Elapsed time:", convertTime(elapsedTime))
+            print("ALL DONE! Elapsed time:", timetools.convertTime(elapsedTime))
         else:
             print("PROPER MOTION CATALOGUE EXISTS ALREADY!")
 
@@ -675,6 +1112,8 @@ class SourceCollector:
 
         if reOrientFrame:
             if (not os.path.exists(propMotionFilenameGDR3)):
+                from astroquery.gaia import Gaia
+
                 print("RE-ORIENTING CELESTIAL FRAME USING GAIA DR3 STARS...")
                 print("QUERYING THE CATALOGUE...")
                 Gaia.MAIN_GAIA_TABLE = "gaiadr3.gaia_source"
@@ -800,16 +1239,6 @@ class SourceCollector:
             df_new.to_csv(propMotionFilenameGDR3, sep=' ', header=False, index=True)
 
         return properMotionFilename, propMotionFilenameGDR3
-
-    def _concatenateCatalogues(self, catalog1, catalog2):
-        ra     = np.hstack([catalog1.ra.deg, catalog2.ra.deg]) * u.deg
-        dec    = np.hstack([catalog1.dec.deg, catalog2.dec.deg]) * u.deg
-        pm_ra  = np.hstack([catalog1.pm_ra_cosdec.value, catalog2.pm_ra_cosdec.value]) * u.mas / u.yr
-        pm_dec = np.hstack([catalog1.pm_dec.value, catalog2.pm_dec.value]) * u.mas / u.yr
-        time   = np.hstack([catalog1.obstime.tcb.jyear, catalog2.obstime.tcb.jyear])
-
-        return SkyCoord(ra=ra, dec=dec, pm_ra_cosdec=pm_ra, pm_dec=pm_dec,
-                        obstime=Time(time, format='jyear', scale='tcb'), distance=1, frame='icrs')
 
 
     def _getMedianMeasurements(self, df):

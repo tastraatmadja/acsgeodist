@@ -19,6 +19,10 @@ def getNormalTriad(c):
                      [-sinDE * cosRA, -sinDE * sinRA, cosDE],
                      [+cosDE * cosRA, cosDE * sinRA, sinDE]])
 
+def getCelestialCoordinatesOfNormalTriad(pqr):
+    c = SkyCoord(x=pqr[2,0], y=pqr[2,1], z=pqr[2,2], representation_type='cartesian', frame='icrs').spherical
+    c.ra, c.dec = c.lon, c.lat
+    return c
 
 '''
 Given a SkyCoord coordinate, return the r vector at the
