@@ -103,7 +103,7 @@ class SourceCollector:
 
 
     def collectIndividualSources(self, fit_summary_table_filenames, resids_filenames, pOrder=5, outdir='./',
-                                 verbose=False, write_tmp_obsdata=False, nCPUs=-1):
+                                 verbose=False, write_tmp_obsdata=False, nCPUs=-1, test=False):
         if not os.path.exists(outdir):
             os.makedirs(outdir)
 
@@ -280,11 +280,9 @@ class SourceCollector:
                         refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_tmp.csv'.format(outdir)
                         df_cat.to_csv(refcat_filename_tmp)
 
-                '''
-                if (i_file >= 59):
+                if (test and (i_file >= 59)):
                     print(timeRange)
                     return cat, d2d_pix, obsData, df_cat
-                ''';
 
             this_min_n_obs = np.argmin([self.min_n_obs, df_cat.n_obs.max()])
             print("MINIMUM NUMBER OF EPOCHS:", self.min_n_obs, this_min_n_obs, end=' ')
@@ -437,7 +435,7 @@ class SourceCollector:
                 if (primary_index not in remove_list):
                     neighbor_indices = ind[primary_index]
                     ## print(primary_index, neighbor_indices, source_names)
-                    obsdata_to_be_merged.append([pd.concat([obsData[neighbor_index]
+                    obsdata_to_be_merged.append([pd.concat([obsData[neighbor_index][0]
                                                            for neighbor_index in neighbor_indices],
                                                            ignore_index=True).reset_index(drop=True)])
                     remove_list.update(neighbor_indices)
