@@ -289,7 +289,7 @@ class SourceCollector:
 
             print(df_cat['n_epochs'].max())
 
-            selection = (df_cat['n_obs'] >= this_min_n_obs)
+            selection = (df_cat['n_obs'] >= this_min_n_obs) & (df_cat['dt'] > self.min_t_range)
 
             argsel = np.argwhere(selection).flatten()
 
