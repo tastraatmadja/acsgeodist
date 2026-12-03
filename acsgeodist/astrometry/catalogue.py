@@ -352,7 +352,7 @@ class SourceCollector:
         obsData_out = []
         for this_obsdata in _obsData[slice_input]:
             this_max_n_model = self.max_n_model
-            df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, max_n_model=None, models=[self.max_n_model-1],
+            df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, max_n_model=-1, models=[self.max_n_model-1],
                                                    accept_max_model=True, min_dt=self.min_time_range_astrometry,
                                                    max_iter=100, update_weights=self.update_weights)
 
