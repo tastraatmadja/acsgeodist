@@ -233,6 +233,8 @@ class SourceCollector:
                         print("{0:d}, dt = {1:0.6f} yr, Elapsed time: {2:s}".format(len(obsData), timeRange,
                                                                                     timetools.convertTime(elapsed_time)),
                               end=' ')
+                elif verbose:
+                    print("T_EXP = {0:0.1f} s, N_STARS = {1:d}".format(tExp, nStars), end=' ')
 
                 if verbose:
                     print()
