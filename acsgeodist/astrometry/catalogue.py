@@ -144,6 +144,7 @@ class SourceCollector:
             df_fit = pd.concat([pd.read_csv(fit_summary_table_filename, comment="#") for fit_summary_table_filename in
                                 fit_summary_table_filenames], ignore_index=True)
 
+            n_write = 0
             for i_file, resids_filename in enumerate(resids_filenames):
                 start_time_read = time.time()
                 rootname = os.path.basename(resids_filename).split('_')[0]
@@ -240,6 +241,11 @@ class SourceCollector:
                     print()
                 if ((timeRange > self.min_time_range_write) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
+                    n_write += 1
+
+                    if (n_write >= 2) and test:
+                        print("Exiting...")
+                        return obsData
 
                     obsData = [[pd.concat(this_obsdata, ignore_index=True).reset_index(drop=True)]
                                if isinstance(this_obsdata, list) else [this_obsdata] for this_obsdata in obsData]
@@ -265,9 +271,11 @@ class SourceCollector:
                         refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_tmp.csv'.format(outdir)
                         df_cat.to_csv(refcat_filename_tmp, index=False)
 
+                '''
                 if (test and (i_file >= 59)):
                     print(timeRange)
                     return cat, d2d_pix, obsData, df_cat
+                ''';
 
             this_min_n_obs = np.argmin([self.min_n_obs, df_cat.n_obs.max()])
             print("MINIMUM NUMBER OF EPOCHS:", self.min_n_obs, this_min_n_obs, end=' ')
@@ -429,7 +437,7 @@ class SourceCollector:
 
             ## Rebuild the obsdata, epoch measurements, and reference catalog, removing duplicate
             ## entries.
-            obsData = [[this_obsData] for i, this_obsData in enumerate(obsData) if i not in remove_list]
+            obsData = [this_obsData for i, this_obsData in enumerate(obsData) if i not in remove_list]
             df_refcat = pd.concat([df_refcat.iloc[[i]] for i in range(len(df_refcat)) if i not in remove_list],
                                   ignore_index=True)
 
@@ -438,6 +446,7 @@ class SourceCollector:
             delta = int(np.ceil(n_merged / nSplit))
             tasks = [slice(i * delta, min((i + 1) * delta, n_merged), 1) for i in range(nSplit)]
 
+            print("Getting astrometric solution for the merged sources...")
             df_refcat_to_add = []
             obsdata_to_be_merged_tmp = []
             with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
