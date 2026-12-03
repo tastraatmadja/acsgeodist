@@ -30,6 +30,7 @@ MIN_N_OBS = 3
 
 MAX_N_MODEL = 3
 
+MIN_TIME_RANGE_ASTROMETRY = 1.0
 MIN_TIME_RANGE_WRITE = 10.0
 
 ONE_SIGMA   = 68.2689492
@@ -50,23 +51,26 @@ MIN_RUWE = 0.8
 MAX_RUWE = 1.2
 
 class SourceCollector:
-    def __init__(self, wcsRef, c0, q_min=None, q_max=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None,
-                 max_sep=None, min_n_epoch=None, min_n_obs=None, min_time_range=10.0, rewrite_obsdata=True,
-                 max_n_model=2, update_weights=True, tRef=Time(2016.00, format='jyear', scale='tcb')):
-        self.q_min             = 1.e-6
-        self.q_max             = 0.5
-        self.min_t_exp         = 99.0
-        self.min_n_stars       = 10000
-        self.max_pos_targs     = np.inf
-        self.max_sep           = 1.0 * u.pix
-        self.min_n_epoch       = 5
-        self.min_n_obs         = 10
-        self.min_t_range       = 1.0
+    def __init__(self, wcsRef, q_min=None, q_max=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None,
+                 max_sep=None, min_n_epoch=None, min_n_obs=None, min_time_range_astrometry=1.0,
+                 min_time_range_write=10.0, rewrite_obsdata=True, max_n_model=2, update_weights=True,
+                 tRef=Time(2016.00, format='jyear', scale='tcb')):
+        self.q_min = 1.e-6
+        self.q_max = 0.5
+        self.min_t_exp = 99.0
+        self.min_n_stars = 10000
+        self.max_pos_targs = np.inf
+        self.max_sep = 1.0 * u.pix
+        self.min_n_epoch = 5
+        self.min_n_obs = 10
+        self.min_time_range_astrometry = 1.0
         self.n_sigma_threshold = deepcopy(N_SIGMA_THRESHOLD)
-        self.tRef              = deepcopy(tRef)
-        self.wcsRef            = deepcopy(wcsRef)
-        self.c0                = deepcopy(c0)
-        self.pqr0              = coords.getNormalTriad(self.c0)
+        self.tRef = deepcopy(tRef)
+        self.wcsRef = deepcopy(wcsRef)
+        self.ra0  = self.wcsRef.wcs.crval[0] * u.deg
+        self.dec0 = self.wcsRef.wcs.crval[1] * u.deg
+        self.c0 = SkyCoord(ra=self.ra0, dec=self.dec0, frame='icrs')
+        self.pqr0 = coords.getNormalTriad(self.c0)
 
         if (q_min is not None):
             self.q_min = q_min
@@ -84,10 +88,14 @@ class SourceCollector:
             self.min_n_epoch = min_n_epoch
         if (min_n_obs is not None):
             self.min_n_obs = min_n_obs
-        if (min_time_range is not None):
-            self.min_time_range = min_time_range
+        if (min_time_range_write is not None):
+            self.min_time_range_write = min_time_range_write
         else:
-            self.min_time_range = MIN_TIME_RANGE_WRITE
+            self.min_time_range_write = MIN_TIME_RANGE_WRITE
+        if (min_time_range_astrometry is not None):
+            self.min_time_range_astrometry = min_time_range_astrometry
+        else:
+            self.min_time_range_astrometry = MIN_TIME_RANGE_ASTROMETRY
         if (max_n_model is not None):
             self.max_n_model = max_n_model
         else:
@@ -215,6 +223,9 @@ class SourceCollector:
                         for ii, matchIdx in zip(np.flatnonzero(matches), idx[matches]):
                             obsData[matchIdx].append(df.iloc[[ii]])
 
+                        for ii in np.flatnonzero(~matches):
+                            obsData.append([df.iloc[[ii]]])
+
                         cat = astro.concatenate(cat, c[np.flatnonzero(~matches)])
 
                     if verbose:
@@ -225,7 +236,7 @@ class SourceCollector:
 
                 if verbose:
                     print()
-                if ((timeRange > self.min_time_range) or (i_file == (n_files - 1))):
+                if ((timeRange > self.min_time_range_write) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
 
                     obsData = [[pd.concat(this_obsdata, ignore_index=True).reset_index(drop=True)]
@@ -261,7 +272,7 @@ class SourceCollector:
 
             print(df_cat['n_epochs'].max())
 
-            selection = (df_cat['n_obs'] >= this_min_n_obs) & (df_cat['dt'] > self.min_t_range)
+            selection = (df_cat['n_obs'] >= this_min_n_obs) & (df_cat['dt'] > self.min_time_range_astrometry)
 
             argsel = np.argwhere(selection).flatten()
 
@@ -342,8 +353,9 @@ class SourceCollector:
         for this_obsdata in _obsData[slice_input]:
             this_max_n_model = self.max_n_model
             df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, max_n_model=None, models=[self.max_n_model-1],
-                                                   accept_max_model=True, min_dt=self.min_t_range, max_iter=100,
-                                                   update_weights=self.update_weights)
+                                                   accept_max_model=True, min_dt=self.min_time_range_astrometry,
+                                                   max_iter=100, update_weights=self.update_weights)
+
             this_job_df_refcat.append(df_cat)
             obsData_out.append([df_obs])
         return this_job_df_refcat, obsData_out
