@@ -533,7 +533,7 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
                 dict[col_name] = 0.0
 
     dict['ref_epoch'] = t0.tcb.decimalyear
-    dict['rms'] = best_rms ## Conversion to miliarcsecond
+    dict['rms'] = best_rms * 1000.0 ## Conversion to miliarcsecond
     dict['red_chi_sq'] = best_red_chi_sq
     dict['n_obs'] = xi.size
     dict['n_used'] = w[::NAXIS][w[::NAXIS] > outlier_threshold].size
