@@ -181,7 +181,11 @@ class SourceCollector:
                     if verbose:
                         print(n_sources, end=' ')
 
-                    c = SkyCoord(ra=df['alpha'].values * u.deg, dec=df['delta'].values * u.deg, frame='icrs')
+                    c = SkyCoord(ra=df['alpha'].values * u.deg, dec=df['delta'].values * u.deg,
+                                 pm_ra_cosdec=np.zeros(n_sources) * u.mas / u.yr,
+                                 pm_dec=np.zeros(n_sources) * u.mas / u.yr,
+                                 obstime=Time(np.full(n_sources, time_tcb), format='decimalyear', scale='tcb'),
+                                 distance=1.0e+9 * u.pc, frame='icrs')
 
                     xi, eta = coords.getNormalCoordinates(c, self.pqr0)
 
@@ -198,54 +202,21 @@ class SourceCollector:
                     ## Populate the reference catalog, names list, and observation data
                     ## with the data from the first epochs
                     if (len(obsData) <= 0):
-                        cat = SkyCoord(ra=c.ra, dec=c.dec, pm_ra_cosdec=np.zeros_like(c.ra.value) * u.mas / u.yr,
-                                       pm_dec=np.zeros_like(c.dec.value) * u.mas / u.yr,
-                                       obstime=Time([tObs.tcb.decimalyear for _ in c],
-                                                    format='decimalyear', scale='tcb'),
-                                       distance=1.0e+9 * u.pc, frame='icrs')
-
+                        cat = SkyCoord(c, copy=True)
                         obsData = [[df.iloc[[i]].copy(deep=True)] for i in range(n_sources)]
                     else:
-                        catalog_obs = cat.apply_space_motion(tObs)
-
-                        ## Now we do cross-matching
-                        idx, d2d, _ = c.match_to_catalog_sky(catalog_obs)
+                        ## We do cross-matching with reference catalog after space motions are applied
+                        idx, d2d, _ = c.match_to_catalog_sky(cat.apply_space_motion(tObs))
 
                         d2d_pix = (d2d / acsconstants.ACS_PLATESCALE).decompose()
 
                         matches = self._match_and_remove_duplicates(idx, d2d_pix)
 
-                        ra_new = []
-                        dec_new = []
-                        time_new = []
-                        ## Cycle over the rows, matches, and the indices of the reference catalog
-                        for ii, (match, matchIdx) in enumerate(zip(matches, idx)):
-                            ## If it's a match, add to the reference catalog and the observation data
-                            if match:
-                                ## Append the new rows to the corresponding matching row(s).
-                                obsData[matchIdx].append(df.iloc[[ii]])
-                            else:
-                                ## Otherwise it is a new source
-                                obsData.append([df.iloc[[ii]]])
+                        for ii, matchIdx in zip(np.flatnonzero(matches), idx[matches]):
+                            obsData[matchIdx].append(df.iloc[[ii]])
 
-                                ra_new.append(c[ii].ra.deg)
-                                dec_new.append(c[ii].dec.deg)
-                                time_new.append(tObs.tcb.decimalyear)
+                        cat = astro.concatenate(cat, c[np.flatnonzero(~matches)])
 
-                        ra_new = np.array(ra_new)
-                        dec_new = np.array(dec_new)
-                        time_new = np.array(time_new)
-
-                        if (ra_new.size > 0):
-                            ## Update the catalogs coordinates
-                            ## catalog = coordinates.concatenate([catalog, new_catalog])
-                            cat = astro.concatenateCatalogues(cat,
-                                                              SkyCoord(ra=ra_new * u.deg, dec=dec_new * u.deg,
-                                                                       pm_ra_cosdec=np.zeros_like(ra_new) * u.mas / u.yr,
-                                                                       pm_dec=np.zeros_like(dec_new) * u.mas / u.yr,
-                                                                       obstime=Time(time_new, format='decimalyear',
-                                                                                    scale='tcb'),
-                                                                       distance=1.0e+9 * u.pc, frame='icrs'))
                     if verbose:
                         elapsed_time = time.time() - start_time_read
                         print("{0:d}, dt = {1:0.6f} yr, Elapsed time: {2:s}".format(len(obsData), timeRange,
@@ -257,7 +228,8 @@ class SourceCollector:
                 if ((timeRange > self.min_time_range) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
 
-                    obsData = [[pd.concat(this_obsdata, ignore_index=True).reset_index(drop=True)] for this_obsdata in obsData]
+                    obsData = [[pd.concat(this_obsdata, ignore_index=True).reset_index(drop=True)]
+                               if isinstance(this_obsdata, list) else [this_obsdata] for this_obsdata in obsData]
 
                     if write_tmp_obsdata:
                         print("Writing observation to a temporary file...")
@@ -278,7 +250,7 @@ class SourceCollector:
                                                                              nCPUs=nCPUs)
                     if write_tmp_obsdata:
                         refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_tmp.csv'.format(outdir)
-                        df_cat.to_csv(refcat_filename_tmp)
+                        df_cat.to_csv(refcat_filename_tmp, index=False)
 
                 if (test and (i_file >= 59)):
                     print(timeRange)
@@ -369,8 +341,9 @@ class SourceCollector:
         obsData_out = []
         for this_obsdata in _obsData[slice_input]:
             this_max_n_model = self.max_n_model
-            df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, max_n_model=this_max_n_model,
-                                                   min_dt=self.min_t_range, update_weights=self.update_weights)
+            df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, max_n_model=None, models=[self.max_n_model-1],
+                                                   accept_max_model=True, min_dt=self.min_t_range, max_iter=50,
+                                                   update_weights=self.update_weights)
             this_job_df_refcat.append(df_cat)
             obsData_out.append([df_obs])
         return this_job_df_refcat, obsData_out

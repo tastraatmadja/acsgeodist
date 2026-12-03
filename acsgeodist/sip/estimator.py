@@ -2807,8 +2807,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             hst1pass['yCorr'][selection] = ((X * scalerArray) @ CY).flatten()
 
                             ## Do the same for the corners
-                            xCorners = np.matmul(XXCorners * scalerArray, thisCoeffsA).flatten()
-                            yCorners = np.matmul(XXCorners * scalerArray, thisCoeffsB).flatten()
+                            xCorners = ((XXCorners * scalerArray) @ CX).flatten()
+                            yCorners = ((XXCorners * scalerArray) @ CY).flatten()
 
                             alpha0Im = float(hdu.header['CRVAL1'])
                             delta0Im = float(hdu.header['CRVAL2'])

@@ -236,7 +236,7 @@ def solveAstrometry(X, y, w, nIter=20):
     return astro_solution, w, res
 ''';
 
-def concatenateCatalogues(catalog1, catalog2):
+def concatenate(catalog1, catalog2):
     ra     = np.hstack([catalog1.ra.deg, catalog2.ra.deg]) * u.deg
     dec    = np.hstack([catalog1.dec.deg, catalog2.dec.deg]) * u.deg
     pm_ra  = np.hstack([catalog1.pm_ra_cosdec.value, catalog2.pm_ra_cosdec.value]) * u.mas / u.yr
@@ -244,7 +244,8 @@ def concatenateCatalogues(catalog1, catalog2):
     time   = np.hstack([catalog1.obstime.tcb.decimalyear, catalog2.obstime.tcb.decimalyear])
 
     return SkyCoord(ra=ra, dec=dec, pm_ra_cosdec=pm_ra, pm_dec=pm_dec,
-                    obstime=Time(time, format='decimalyear', scale='tcb'), distance=1, frame='icrs')
+                    obstime=Time(time, format='decimalyear', scale='tcb'),
+                    distance=1.0e+9 * u.pc, frame='icrs')
 
 def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_threshold=3,
                     update_weights=True, verbose=False, site=None, accept_max_model=False,
@@ -255,7 +256,7 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
 
     t0 = Time(df['time_tcb'].median(), format='decimalyear', scale='tcb')
 
-    xi, eta, t, vafactor = df[['xi', 'eta', 'time_tcb', 'vafactor']].values.astype(float).T
+    xi, eta, t = df[['xi', 'eta', 'time_tcb']].values.astype(float).T
 
     dt = t.max() - t.min()
 
@@ -535,7 +536,7 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
     dict['rms'] = best_rms ## Conversion to miliarcsecond
     dict['red_chi_sq'] = best_red_chi_sq
     dict['n_obs'] = xi.size
-    dict['n_used'] = w[w > outlier_threshold].size
+    dict['n_used'] = w[::NAXIS][w[::NAXIS] > outlier_threshold].size
     dict['dt'] = df['time_tcb'].max() - df['time_tcb'].min()
     dict['best_model'] = best_model
     dict['F_stat'] = best_F
