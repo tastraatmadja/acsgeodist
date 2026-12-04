@@ -373,6 +373,8 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
                     ## What we now 'retained' are those stars with full weight
                     retained = w >= 1.0
 
+                    rejected = w <= 0
+
                     w_sum_new = w.sum()
 
                     w_sum_diff = np.abs(w_sum_new - w_sum_prev) / w_sum_new

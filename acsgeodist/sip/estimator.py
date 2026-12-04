@@ -829,10 +829,9 @@ class SIPEstimator:
                         self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef, pqr0Im)
 
                         ## The reference coordinates used for regression of the CD matrix is relative to the current
-                        ## CRVAL1, CRVAL2 coordinates. No corrections due to aberration (VAFACTOR) because we
-                        ## want the transformation straight to the sky!
-                        xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values  * u.arcsec).to(u.deg)
-                        etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg)
+                        ## CRVAL1, CRVAL2 coordinates.
+                        xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor  * u.arcsec).to(u.deg)
+                        etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
 
                         ## Store the reference coordinates back in pixel scale
                         hst1pass['xiRef'][selection] = xiRef.to_value(u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
@@ -2843,10 +2842,9 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                                                              pqr0Im)
 
                                     ## The reference coordinates used for regression of the CD matrix is relative to the current
-                                    ## CRVAL1, CRVAL2 coordinates. No corrections due to aberration (VAFACTOR) because we
-                                    ## want the transformation straight to the sky!
-                                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values  * u.arcsec).to(u.deg)
-                                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg)
+                                    ## CRVAL1, CRVAL2 coordinates.
+                                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor * u.arcsec).to(u.deg)
+                                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
 
                                     ## Store the reference coordinates back in pixel scale
                                     hst1pass['xiRef'][selection] = xiRef.to_value(
