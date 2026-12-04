@@ -54,7 +54,7 @@ class SourceCollector:
     def __init__(self, wcsRef, q_min=None, q_max=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None,
                  max_sep=None, min_n_epoch=None, min_n_obs=None, min_time_range_astrometry=1.0,
                  min_time_range_write=10.0, rewrite_obsdata=True, max_n_model=2, update_weights=True,
-                 tRef=Time(2016.00, format='jyear', scale='tcb')):
+                 tRef=Time(2017.50, format='jyear', scale='tcb')):
         self.q_min = 1.e-6
         self.q_max = 0.5
         self.min_t_exp = 99.0
@@ -120,7 +120,7 @@ class SourceCollector:
         print("NUMBER OF FILES:", n_files)
 
         all_obsdata_filename = '{0:s}/individualObservations.h5'.format(outdir)
-        refcat_filename = '{0:s}/PPMPLXCatalogue.csv'.format(outdir)
+        refcat_filename = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}.csv'.format(outdir, self.tRef.tcb.jyear)
         obsdata_outdir = '{0:s}/obs_data'.format(outdir)
 
         if ((not os.path.exists(all_obsdata_filename)) or (not os.path.exists(refcat_filename))):
@@ -149,9 +149,6 @@ class SourceCollector:
                 start_time_read = time.time()
                 rootname = os.path.basename(resids_filename).split('_')[0]
 
-                if verbose:
-                    print("{0:d}/{1:d}: {2:s}".format((i_file+1), n_files, rootname), end=' ')
-
                 obsData_by_file.append([])
                 file_dict[i_file] = rootname
 
@@ -168,6 +165,10 @@ class SourceCollector:
                 time_tcb = tObs.tcb.decimalyear
 
                 process = (tExp > self.min_t_exp) and (nStars > self.min_n_stars) and (posTarg <= self.max_pos_targs)
+
+                if verbose:
+                    print("{0:d}/{1:d}: {2:s}".format((i_file+1), n_files, rootname), end=' ')
+                    print("T_EXP = {0:0.1f} s, N_STARS = {1:d}.".format(tExp, nStars), end=' ')
 
                 if process:
                     df = pd.read_csv(resids_filename)
@@ -235,7 +236,7 @@ class SourceCollector:
                                                                                     timetools.convertTime(elapsed_time)),
                               end=' ')
                 elif verbose:
-                    print("T_EXP = {0:0.1f} s, N_STARS = {1:d}".format(tExp, nStars), end=' ')
+                    print("SKIPPED!", end=' ')
 
                 if verbose:
                     print()
@@ -243,10 +244,8 @@ class SourceCollector:
                     tMin, tMax = time_tcb, -np.inf
                     n_write += 1
 
-                    if (n_write >= 2) and test:
-                        print("Exiting...")
-                        return obsData
-
+                    if verbose:
+                        print("Concatenating observation data...")
                     obsData = [[pd.concat(this_obsdata, ignore_index=True).reset_index(drop=True)]
                                if isinstance(this_obsdata, list) else [this_obsdata] for this_obsdata in obsData]
 
@@ -263,14 +262,14 @@ class SourceCollector:
 
                     print("N_SOURCES (SO FAR):", len(cat), len(obsData), "Time range: {0:0.3f} yr".format(timeRange))
                     print("Calculating proper motion while updating the reference catalog...")
-                    cat, df_cat, obsData = self.generate_astrometric_catalog(obsData, self.pqr0,
+                    cat, df_cat, obsData = self.generate_astrometric_catalog(obsData, self.pqr0, self.tRef,
                                                                              max_n_model=self.max_n_model,
                                                                              update_weights=self.update_weights,
                                                                              nCPUs=nCPUs)
                     if write_tmp_obsdata:
-                        refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_tmp.csv'.format(outdir)
+                        refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_{1:0.1f}_tmp.csv'.format(outdir,
+                                                                                              self.tRef.tcb.decimalyear)
                         df_cat.to_csv(refcat_filename_tmp, index=False)
-
                 '''
                 if (test and (i_file >= 59)):
                     print(timeRange)
@@ -348,29 +347,33 @@ class SourceCollector:
                 print("ALL DONE! Elapsed time:", timetools.convertTime(elapsed_time))
                 return all_obsdata_filename, refcat_filename, obsdata_filenames
 
+    def _concatenate_obsdata(self, item):
+        if isinstance(item, list):
+            return pd.concat(item, copy=False, ignore_index=True)
+        return item
 
-
-
-    def _init_worker(self, obsData, pqr0):
+    def _init_worker(self, obsData, pqr0, t0):
         global _obsData
         global _pqr0
+        global _t0
         _obsData = obsData
         _pqr0 = pqr0
+        _t0 = deepcopy(t0)
 
     def _solveAstrometry(self, slice_input):
         this_job_df_refcat = []
         obsData_out = []
         for this_obsdata in _obsData[slice_input]:
             this_max_n_model = self.max_n_model
-            df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, max_n_model=-1, models=[self.max_n_model-1],
-                                                   accept_max_model=True, min_dt=self.min_time_range_astrometry,
-                                                   max_iter=100, update_weights=self.update_weights)
-
+            df_cat, df_obs = astro.solveAstrometry(this_obsdata[0], _pqr0, t0=_t0, max_n_model=-1,
+                                                   models=[self.max_n_model-1], accept_max_model=True, max_iter=100,
+                                                   min_dt=self.min_time_range_astrometry,
+                                                   update_weights=self.update_weights)
             this_job_df_refcat.append(df_cat)
             obsData_out.append([df_obs])
         return this_job_df_refcat, obsData_out
 
-    def generate_astrometric_catalog(self, obsData, pqr0, max_n_model=3, update_weights=True, nCPUs=-1):
+    def generate_astrometric_catalog(self, obsData, pqr0, t0, max_n_model=3, update_weights=True, nCPUs=-1):
         if (nCPUs is None) or (nCPUs <= 0):
             nCPUs = mp.cpu_count()
 
@@ -388,7 +391,7 @@ class SourceCollector:
         context = mp.get_context("fork")
         with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                  initializer=self._init_worker,
-                                 initargs=(obsData, pqr0)) as executor:
+                                 initargs=(obsData, pqr0, t0)) as executor:
             for this_job_df_refcat, this_obsData in executor.map(self._solveAstrometry, tasks):
                 df_refcat.extend(this_job_df_refcat)
                 obsData_tmp.extend(this_obsData)
@@ -451,7 +454,7 @@ class SourceCollector:
             obsdata_to_be_merged_tmp = []
             with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                      initializer=self._init_worker,
-                                     initargs=(obsdata_to_be_merged, pqr0)) as executor:
+                                     initargs=(obsdata_to_be_merged, pqr0, t0)) as executor:
                 for this_job_df_refcat, this_obsData in executor.map(self._solveAstrometry, tasks):
                     df_refcat_to_add.extend(this_job_df_refcat)
                     obsdata_to_be_merged_tmp.extend(this_obsData)

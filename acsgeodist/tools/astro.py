@@ -158,7 +158,7 @@ def getOrbitPlaneCoordinates(t, tp, P, e):
         return np.cos(E) - e, np.sqrt(1.0 - e * e) * np.sin(E), M, e
 
 def getAstrometricModel(t, t_ref, model=3, pqr0=None, site=None, pv=None, e=0.0,
-                        tp=Time(2016.0, format='decimalyear', scale='tcb'), P=10.0 * u.yr):
+                        tp=Time(2017.5, format='decimalyear', scale='tcb'), P=10.0 * u.yr):
     if pqr0 is None:
         pqr0 = np.zeros((3,3))
     if site is None:
@@ -247,16 +247,17 @@ def concatenate(catalog1, catalog2):
                     obstime=Time(time, format='decimalyear', scale='tcb'),
                     distance=1.0e+9 * u.pc, frame='icrs')
 
-def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_threshold=3,
-                    update_weights=True, verbose=False, site=None, accept_max_model=False,
-                    min_dt = 1.0, outlier_threshold=0.2, eccentricity=0.0, period=10.0 * u.yr,
-                    t_periastron=Time(2016.0, format='decimalyear', scale='tcb')):
+def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb'),
+                    max_n_model=3, models=None, max_iter=100, n_sigma_threshold=3, update_weights=True, verbose=False,
+                    site=None, accept_max_model=False, min_dt = 1.0, outlier_threshold=0.2,
+                    eccentricity=0.0, period=10.0 * u.yr, t_periastron=Time(2016.0, format='decimalyear', scale='tcb')):
     ## Just to be safe, get rid of any measurements with NaN xi and eta
     df = df.loc[~df[['xi', 'eta']].isna().any(axis=1)].reset_index(drop=True)
 
-    t0 = Time(df['time_tcb'].median(), format='decimalyear', scale='tcb')
+    if t0 is None:
+        t0 = Time(df['time_tcb'].median(), format='decimalyear', scale='tcb')
 
-    xi, eta, t = df[['xi', 'eta', 'time_tcb']].values.astype(float).T
+    xi, eta, t, vafactor = df[['xi', 'eta', 'time_tcb', 'vafactor']].values.astype(float).T
 
     dt = t.max() - t.min()
 
@@ -266,8 +267,8 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
 
     y = np.zeros((n_data, 1))
 
-    y[0::2, 0] = xi
-    y[1::2, 0] = eta
+    y[0::2, 0] = xi * vafactor
+    y[1::2, 0] = eta * vafactor
 
     w = np.ones(len(df))
 
@@ -282,6 +283,9 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
 
     flux_mean = df['z'].median()
     std_flux  = stat.getRobustStdDev(df['z'].values)
+    median_q  = df['q'].median()
+
+    indices = np.arange(xi.size)
 
     prev_n_pars = 0
     prev_chi_sq = np.inf
@@ -293,12 +297,6 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
 
     if verbose:
         print("ALPHA = {0:0.3e}".format(alpha_threshold))
-
-    ## If we want to use weights from previous iteration, we need to avoid
-    ## singular matrix and we need to how many epochs this source has total sum
-    ## of at least 3
-    w_sum_ref = np.array([1 if (group['weights'].sum() > 1) else 0
-                          for epoch, group in df.groupby("epoch_id")]).sum()
 
     if (max_n_model > 0):
         models = np.arange(max_n_model, dtype=int)
@@ -319,6 +317,8 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
 
             if (n_data > n_params):
                 w = np.ones(NAXIS * len(df))
+
+                indices = np.arange(xi.size)
 
                 rms = np.inf
                 chi_sq = np.inf
@@ -392,6 +392,12 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
                             print("Failure to find a solution, breaking off iteration for {0:s}".format(
                                 df.iloc[0]['source_name']))
                         break
+                    else:
+                        X = X[~rejected]
+                        y = y[~rejected]
+                        w = w[~rejected]
+
+                        indices = indices[~rejected[::NAXIS]]
 
                 ## Do F-test do determine the best model
                 p2_min_p1 = X.shape[1] - prev_n_pars
@@ -412,11 +418,9 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
                     best_F = F
 
                     if update_weights:
-                        df['weights'] = w[0::NAXIS]
-                        df['res_xi']  = r[0::NAXIS] * 1000.0
-                        df['res_eta'] = r[1::NAXIS] * 1000.0
-
-                    flux_mean = stat.getWeightedAverage(df['z'].values, w[0::NAXIS])
+                        df.loc[indices, 'weights'] = w[0::NAXIS]
+                        df.loc[indices, 'res_xi']  = r[0::NAXIS] * 1000.0
+                        df.loc[indices, 'res_eta'] = r[1::NAXIS] * 1000.0
 
                 if verbose:
                     print("MODEL {:d}".format(model+1), "RMS = {0:0.3f} mas".format(rms * 1000.0),
@@ -428,6 +432,8 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
     else:
         ## Initialize the weights as unity
         w = np.ones(len(df))
+
+        indices = np.arange(xi.size)
 
         best_solution = np.zeros(NAXIS)
         best_cov = np.zeros((NAXIS, NAXIS))
@@ -451,6 +457,8 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
                     print("LINEAR ALGEBRA ERROR: SINGULAR MATRIX")
                     break
 
+                rejected = w <= 0.0
+
                 w_sum = w.sum()
 
                 w_sum_diff = np.abs(w_sum - w_sum_prev) / w_sum
@@ -459,6 +467,15 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
 
                 if ((w_sum_diff <= 1.e-6) or (w_sum <= 1.0)):
                     break
+                else:
+                    x = x[~rejected]
+                    w = w[~rejected]
+
+                    indices = indices[~rejected]
+
+            if update_weights:
+                df.loc[indices, 'weights'] = w
+
         elif ((w.sum() > 0) and (w.size > 1)):
             mean, _ = stat.estimateMeanAndCovarianceMatrixRobust(x, w)
             cov = np.cov(x.T) / float(w.size - 1)
@@ -534,11 +551,19 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
             else:
                 dict[col_name] = 0.0
 
+    std_flux = stat.getRobustStdDev(df.loc[indices, 'z'].values)
+    if (df.loc[indices, 'weights'].sum() > 0):
+        flux_mean = stat.getWeightedAverage(df.loc[indices, 'z'].values, df.loc[indices, 'weights'])
+        median_q = df.loc[indices, 'q'].median()
+    else:
+        flux_mean = df['z'].median()
+        median_q = df['q'].median()
+
     dict['ref_epoch'] = t0.tcb.decimalyear
     dict['rms'] = best_rms * 1000.0 ## Conversion to miliarcsecond
     dict['red_chi_sq'] = best_red_chi_sq
     dict['n_obs'] = xi.size
-    dict['n_used'] = w[::NAXIS][w[::NAXIS] > outlier_threshold].size
+    dict['n_used'] = indices.size
     dict['dt'] = df['time_tcb'].max() - df['time_tcb'].min()
     dict['best_model'] = best_model
     dict['F_stat'] = best_F
@@ -560,6 +585,7 @@ def solveAstrometry(df, pqr0, max_n_model=3, models=None, max_iter=100, n_sigma_
     if (dict['problem'] < 0):
         dict['usable'] = False
 
+    dict['median_q'] = median_q
     dict['flux_mean'] = flux_mean
     dict['std_flux'] = std_flux
 

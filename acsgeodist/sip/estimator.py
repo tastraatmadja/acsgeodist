@@ -115,9 +115,9 @@ class SIPEstimator:
 
             g = g[gaia_selection]
 
-            self.gdr3_id = np.array(['GDR3_{0:d}'.format(sourceID) for sourceID in g['source_id']], dtype=str)
+            self.gdrx_id = np.array(['GDR3_{0:d}'.format(sourceID) for sourceID in g['source_id']], dtype=str)
 
-            self.c_gdr3 = SkyCoord(ra=g['ra'].value * u.deg, dec=g['dec'].value * u.deg,
+            self.c_gdrx = SkyCoord(ra=g['ra'].value * u.deg, dec=g['dec'].value * u.deg,
                               pm_ra_cosdec=g['pmra'].value * u.mas / u.yr, pm_dec=g['pmdec'].value * u.mas / u.yr,
                               obstime=Time(g['ref_epoch'].value, format='jyear', scale='tcb'))
 
@@ -816,10 +816,10 @@ class SIPEstimator:
 
                     nStars0 = len(hst1pass['refCatIndex'][selection0].value)
 
-                    selection  = (hst1pass['k'] == k) & (hst1pass['refCatIndex'] >= 0) & hst1pass['retained']
+                    selection  = selection0 & (hst1pass['refCatIndex'] >= 0) & hst1pass['retained']
                     refStarIdx = hst1pass['refCatIndex'][selection].value
 
-                    nStars = refStarIdx.size
+                    nStars1 = refStarIdx.size
 
                     XCorr = hst1pass['xCorr'][selection].value
                     YCorr = hst1pass['yCorr'][selection].value
@@ -941,7 +941,7 @@ class SIPEstimator:
                                                                hst1pass['weights'][selection].value))
 
                     self._writeData(rootname, filterName, k, t_acs.tcb.decimalyear, pa_v3, orientat, vaFactor, tExp,
-                                    posTarg1, posTarg2, nIterTotal, nStars0, nStars, rmsX, rmsY, rmsXi, rmsEta,
+                                    posTarg1, posTarg2, nIterTotal, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta,
                                     alpha0Im, delta0Im, CDMatrix, coeffs[0::2], coeffs[1::2],
                                     CX.flatten(), CY.flatten(), R)
 
@@ -979,8 +979,8 @@ class SIPEstimator:
 
                     axes[jjj,0].set_title('{0:s} --- {1:s} --- {2:d} --- {3:d} ---  {4:0.3f}'.format(rootname,
                                                                                                      chipTitle, nStars0,
-                                                                                                     nStars,
-                                                                                                     float(nStars) /
+                                                                                                     nStars1,
+                                                                                                     float(nStars1) /
                                                                                                      float(nStars0)))
 
                     axes[jjj,0].xaxis.set_major_locator(ticker.AutoLocator())
@@ -1038,16 +1038,16 @@ class SIPEstimator:
 
                     c = SkyCoord(ra=hst1pass['alpha'][argsel] * u.deg, dec=hst1pass['delta'][argsel] * u.deg, frame='icrs')
 
-                    self.c_gdr3 = self.c_gdr3.apply_space_motion(t_acs)
+                    self.c_gdrx = self.c_gdrx.apply_space_motion(t_acs)
 
-                    idx, sep, _ = c.match_to_catalog_sky(self.c_gdr3)
+                    idx, sep, _ = c.match_to_catalog_sky(self.c_gdrx)
 
                     sep_pix = sep.to(u.mas) / acsconstants.ACS_PLATESCALE
 
-                    selection_gdr3 = sep_pix < MAX_SEP
+                    selection_gdrx = sep_pix < MAX_SEP
 
-                    ## We now assign a different source ID for sources with known GDR3 stars counterpart
-                    hst1pass['sourceID'][argsel[selection_gdr3]] = self.gdr3_id[idx[selection_gdr3]]
+                    ## We now assign a different source ID for sources with known GDR4 stars counterpart
+                    hst1pass['sourceID'][argsel[selection_gdrx]] = self.gdrx_id[idx[selection_gdrx]]
 
                 ## Write the final table
                 hst1pass.write(outTableFilename, overwrite=True)
@@ -1588,7 +1588,7 @@ class SIPEstimator:
         return {column:[] for column in columns}
 
     def _writeData(self, rootname, filterName, chip, tObs, pa_v3, orientat, vaFactor, tExp, posTarg1, posTarg2,
-                   nIterTotal, nStars0, nStars, rmsX, rmsY, rmsXi, rmsEta, alpha0Im, delta0Im, CDMatrix, A, B, CX, CY, R):
+                   nIterTotal, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta, alpha0Im, delta0Im, CDMatrix, A, B, CX, CY, R):
         self.data['rootname'].append(rootname)
         self.data['filter'].append(filterName)
         self.data['chip'].append(chip)
@@ -1601,7 +1601,7 @@ class SIPEstimator:
         self.data['posTarg2'].append(posTarg2)
         self.data['nIterTotal'].append(nIterTotal)
         self.data['nStars0'].append(nStars0)
-        self.data['nStars1'].append(nStars)
+        self.data['nStars1'].append(nStars1)
         self.data['rmsX'].append(rmsX)
         self.data['rmsY'].append(rmsY)
         self.data['rmsXi'].append(rmsXi)
@@ -1695,27 +1695,78 @@ class SIPEstimator:
 
         return np.prod(okays, dtype='bool'), nGoodData, refStarRatios[jj]
 
-    def _getCDMatrix(self, xiInt, etaInt, xiRef, etaRef, weights=None, pOrder=1, scalerX=1.0, scalerY=1.0):
+    def _getCDMatrix(self, xiInt, etaInt, xiRef, etaRef, weights=None, pOrder=1,
+                    scalerX=1.0, scalerY=1.0, max_iter=100, verbose=False):
         ## Select only stars with finite values. No NaNs.
-        selection = np.isfinite(xiInt) & np.isfinite(etaInt) & np.isfinite(xiRef) & np.isfinite(etaRef)
+        selection0 = np.isfinite(xiInt) & np.isfinite(etaInt) & np.isfinite(xiRef) & np.isfinite(etaRef)
 
+        n_data = xiInt[selection0].size
+
+        selection = selection0
         ## Additional selection if weights is not None
         weights2 = None
         if weights is not None:
-            selection = selection & np.isfinite(weights)
+            selection = selection0 & np.isfinite(weights) & (weights > 0)
             weights2  = weights[selection]
 
         H, _ = sip.buildModel(xiInt, etaInt, pOrder, scalerX=scalerX, scalerY=scalerY)
 
+        n_pars = H.shape[1]
+
         reg = linear_model.LinearRegression(fit_intercept=False, copy_X=True)
 
-        reg.fit(H[selection], xiRef[selection], sample_weight=weights2)
+        C1 = np.zeros(n_pars)
+        C2 = np.zeros_like(C1)
+        if (selection[selection].size > n_pars):
+            reg.fit(H[selection], xiRef[selection], sample_weight=weights2)
 
-        C1 = reg.coef_
+            C1 = reg.coef_
 
-        reg.fit(H[selection], etaRef[selection], sample_weight=weights2)
+            reg.fit(H[selection], etaRef[selection], sample_weight=weights2)
 
-        C2 = reg.coef_
+            C2 = reg.coef_
+        elif ((selection0[selection0].size > n_pars) and (weights is not None) and (weights[selection].sum() < n_pars)):
+            selection = selection0
+
+            weights2 = np.zeros(xiInt.size)
+
+            ## Initialize the weights with unity
+            weights2[selection] = 1.0
+            for iteration in range(max_iter):
+                reg.fit(H[selection], xiRef[selection], sample_weight=weights2[selection])
+
+                C1 = reg.coef_
+
+                reg.fit(H[selection], etaRef[selection], sample_weight=weights2[selection])
+
+                C2 = reg.coef_
+
+                rx = xiRef[selection] - H[selection] @ C1
+                ry = etaRef[selection] - H[selection] @ C2
+
+                residuals = np.vstack([rx, ry]).T
+
+                mean, cov = stat.estimateMeanAndCovarianceMatrixRobust(residuals, weights2[selection])
+
+                previousWeightSum = weights2.sum()
+
+                weights2[selection] = stat.wdecay(stat.getMahalanobisDistances(residuals, mean, np.linalg.pinv(cov)))
+
+                weightSum = weights2.sum()
+
+                weightSumDiff = np.abs(weightSum - previousWeightSum) / weightSum
+
+                if verbose:
+                    print((iteration+1), C1, C2,
+                          np.sqrt(np.nanmean(weights2[selection] * (rx.flatten() ** 2)) / weights2[selection].sum()) * 3600.0 * 1000,
+                          np.sqrt(np.nanmean(weights2[selection] * (ry.flatten() ** 2)) / weights2[selection].sum()) * 3600.0 * 1000,
+                          weightSum, weightSumDiff
+                          )
+
+                if (weightSumDiff <= 1.0e-12):
+                    break
+
+                selection[weights2 <= 0.0] = False
 
         return np.vstack([C1, C2])
 
@@ -2717,9 +2768,6 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                             refStarIdx = hst1pass[selection]['refCatIndex'].value
 
-                            xiRef  = self.refCat.iloc[refStarIdx]['xt'].values / vaFactor
-                            etaRef = self.refCat.iloc[refStarIdx]['yt'].values / vaFactor
-
                             XC = hst1pass['X'][selection] - self.X0
                             YC = hst1pass['Y'][selection] - self.Y0[jjj]
 
@@ -2823,13 +2871,13 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                             nStars0 = len(hst1pass['refCatIndex'][selection0].value)
 
-                            selection  = (hst1pass['k'] == chip) & (hst1pass['refCatIndex'] >= 0) & hst1pass['retained']
+                            selection  = selection0 & (hst1pass['refCatIndex'] >= 0) & hst1pass['retained']
                             refStarIdx = hst1pass['refCatIndex'][selection].value
 
-                            nStars = refStarIdx.size
+                            nStars1 = refStarIdx.size
 
-                            hst1pass['xiRef'][selection]  = self.refCat.iloc[refStarIdx]['xt'].values
-                            hst1pass['etaRef'][selection] = self.refCat.iloc[refStarIdx]['yt'].values
+                            hst1pass['xiRef'][selection]  = self.refCat.iloc[refStarIdx]['xt'].values / vaFactor
+                            hst1pass['etaRef'][selection] = self.refCat.iloc[refStarIdx]['yt'].values / vaFactor
 
                             CDMatrix = np.full((2, 3), np.nan)
 
@@ -2937,13 +2985,13 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                 corners.append(thisCorner)
                                 cornerColors.append(chipColor)
 
-                            ## Calculate the residuals
+                            ## Calculate the residuals (again)
                             hst1pass['resXi'][selection] = (
                                     hst1pass['xi'][selection].value - hst1pass['xiRef'][selection].value)
                             hst1pass['resEta'][selection] = (
                                     hst1pass['eta'][selection].value - hst1pass['etaRef'][selection].value)
 
-                            ## Calculate the residuals in the sky plane
+                            ## Calculate the residuals on the sky plane
                             rmsXi  = np.nan
                             rmsEta = np.nan
 
@@ -2974,7 +3022,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
 
                             self._writeData(rootname, filterName, chip, t_acs.decimalyear, pa_v3, orientat, vaFactor, tExp,
-                                            posTarg1, posTarg2, 0, nStars0, nStars, rmsX, rmsY, rmsXi, rmsEta,
+                                            posTarg1, posTarg2, 0, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta,
                                             alpha0Im, delta0Im, CDMatrix, thisCoeffsA.flatten(), thisCoeffsB.flatten(),
                                             CX.flatten(), CY.flatten(), R)
 
@@ -3012,16 +3060,16 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             c = SkyCoord(ra=hst1pass['alpha'][argsel] * u.deg, dec=hst1pass['delta'][argsel] * u.deg,
                                          frame='icrs')
 
-                            self.c_gdr3 = self.c_gdr3.apply_space_motion(t_acs)
+                            self.c_gdrx = self.c_gdrx.apply_space_motion(t_acs)
 
-                            idx, sep, _ = c.match_to_catalog_sky(self.c_gdr3)
+                            idx, sep, _ = c.match_to_catalog_sky(self.c_gdrx)
 
                             sep_pix = sep.to(u.mas) / acsconstants.ACS_PLATESCALE
 
-                            selection_gdr3 = sep_pix < MAX_SEP
+                            selection_gdrx = sep_pix < MAX_SEP
 
-                            ## We now assign a different source ID for sources with known GDR3 stars counterpart
-                            hst1pass['sourceID'][argsel[selection_gdr3]] = self.gdr3_id[idx[selection_gdr3]]
+                            ## We now assign a different source ID for sources with known GDR4 stars counterpart
+                            hst1pass['sourceID'][argsel[selection_gdrx]] = self.gdrx_id[idx[selection_gdrx]]
 
                         ## Write the final table
                         outTableFilename = '{0:s}/{1:s}_hst1pass_stand_pOrder{2:d}_kOrder{3:d}_resids.csv'.format(
