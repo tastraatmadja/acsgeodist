@@ -71,8 +71,10 @@ class SIPEstimator:
         self.max_pix_tol       = max_pix_tol
         self.min_n_refstar     = min_n_refstar
         self.min_refstar_ratio = min_refstar_ratio
-        self.alpha0            = float(self.wcsRef.to_header()['CRVAL1']) * u.deg
-        self.delta0            = float(self.wcsRef.to_header()['CRVAL2']) * u.deg
+        self.ra0               = float(self.wcsRef.to_header()['CRVAL1']) * u.deg
+        self.dec0              = float(self.wcsRef.to_header()['CRVAL2']) * u.deg
+        self.c0                = SkyCoord(ra=self.ra0, dec=self.dec0, frame='icrs')
+        self.pqr0              = coords.getNormalTriad(self.c0)
         self.rotate            = rotate
         self.use_central_star  = use_central_star
         self.sigma_clipping = sigma_clipping
@@ -107,9 +109,7 @@ class SIPEstimator:
             self.min_ruwe = min_ruwe
             self.max_ruwe = max_ruwe
 
-            coord = SkyCoord(ra=self.alpha0, dec=self.delta0, frame='icrs')
-
-            g = Gaia.query_object_async(coordinate=coord, width=WIDTH, height=HEIGHT)
+            g = Gaia.query_object_async(coordinate=self.c0, width=WIDTH, height=HEIGHT)
 
             gaia_selection = (g['ruwe'] >= self.min_ruwe) & (g['ruwe'] <= self.max_ruwe)
 
@@ -237,8 +237,8 @@ class SIPEstimator:
                 hst1pass['etaRef']   = np.nan
                 hst1pass['resXi']    = np.nan ## Residuals between predicted and true sky coordinates
                 hst1pass['resEta']   = np.nan
-                hst1pass['alpha']    = np.nan ## Predicted sky coordinates in equatorial frame
-                hst1pass['delta']    = np.nan
+                hst1pass['ra']       = np.nan ## Predicted sky coordinates in equatorial frame
+                hst1pass['dec']      = np.nan
                 hst1pass['sourceID'] = np.zeros(len(hst1pass), dtype='<U24')
 
                 if not self.individualZP:
@@ -334,8 +334,8 @@ class SIPEstimator:
 
                     pp2 = PdfPages(plotFilename2)
 
-                    alpha0Im = float(hdu.header['CRVAL1'])
-                    delta0Im = float(hdu.header['CRVAL2'])
+                    ra0Im = float(hdu.header['CRVAL1'])
+                    dec0Im = float(hdu.header['CRVAL2'])
 
                     ## Initialize shift and rotation
                     if self.use_central_star:
@@ -343,7 +343,7 @@ class SIPEstimator:
                         sx, sy = xi[centerStar], eta[centerStar]
                         print("CENTRAL_STAR: {:d} {:f} {:f}".format(centerStar, sx, sy))
                     else:
-                        xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([alpha0Im]), np.array([delta0Im]), 1)
+                        xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([ra0Im]), np.array([dec0Im]), 1)
                         sx, sy = xi0[0], eta0[0]
 
                     if (self.rotate == 'orientat'):
@@ -807,7 +807,7 @@ class SIPEstimator:
 
                     ## Finally, we calculate the CD Matrix used to transform the intermediate world coordinate
                     ## We take the reference coordinate to be the CRVAL1,2 in the header and a create a SkyCoord object
-                    c0Im = SkyCoord(ra=alpha0Im * u.deg, dec=delta0Im * u.deg, frame='icrs')
+                    c0Im = SkyCoord(ra=ra0Im * u.deg, dec=dec0Im * u.deg, frame='icrs')
 
                     ## Now we take the normal triad pqr_0 of the reference coordinate
                     pqr0Im = coords.getNormalTriad(c0Im)
@@ -883,9 +883,9 @@ class SIPEstimator:
                                             (((HCorners @ CDMatrix[1]) * u.deg) /
                                              acsconstants.ACS_PLATESCALE).to_value(u.pix)])
 
-                    alpha0Im, delta0Im = c0Im.ra.value, c0Im.dec.value
+                    ra0Im, dec0Im = c0Im.ra.value, c0Im.dec.value
 
-                    xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([alpha0Im]), np.array([delta0Im]), 1)
+                    xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([ra0Im]), np.array([dec0Im]), 1)
 
                     xi0  = float(self.wcsRef.to_header()['CRPIX1']) - xi0[0]
                     eta0 = eta0[0] - float(self.wcsRef.to_header()['CRPIX2'])
@@ -942,7 +942,7 @@ class SIPEstimator:
 
                     self._writeData(rootname, filterName, k, t_acs.tcb.decimalyear, pa_v3, orientat, vaFactor, tExp,
                                     posTarg1, posTarg2, nIterTotal, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta,
-                                    alpha0Im, delta0Im, CDMatrix, coeffs[0::2], coeffs[1::2],
+                                    ra0Im, dec0Im, CDMatrix, coeffs[0::2], coeffs[1::2],
                                     CX.flatten(), CY.flatten(), R)
 
                     ## Repeat the selection process
@@ -1014,18 +1014,15 @@ class SIPEstimator:
                 xi  = (hst1pass['xi']  * u.pix) * acsconstants.ACS_PLATESCALE
                 eta = (hst1pass['eta'] * u.pix) * acsconstants.ACS_PLATESCALE
 
-                ## Use the zero-point of the reference catalogue and declare a SkyCoord object from zero-point.
-                c0 = SkyCoord(ra=self.alpha0, dec=self.delta0, frame='icrs')
-
                 ## Find only sources with defined xi and eta. Don't worry if they're crap sources, we'll deal with them
                 ## later in the next phase
                 argsel = np.argwhere(~np.isnan(xi) & ~np.isnan(eta)).flatten()
 
                 ## Calculate the equatorial coordinates and assign them to the table
-                c = coords.getCelestialCoordinatesFromNormalCoordinates(xi[argsel], eta[argsel], c0, frame='icrs')
+                c = coords.getCelestialCoordinatesFromNormalCoordinates(xi[argsel], eta[argsel], self.c0, frame='icrs')
 
-                hst1pass['alpha'][argsel] = c.ra.value
-                hst1pass['delta'][argsel] = c.dec.value
+                hst1pass['ra'][argsel] = c.ra.value
+                hst1pass['dec'][argsel] = c.dec.value
 
                 ## Based on the equatorial coordinates assign a source ID for each source
                 hst1pass['sourceID'][argsel] = astro.generateSourceID(c)
@@ -1036,7 +1033,7 @@ class SIPEstimator:
                 if self.cross_match:
                     argsel = np.argwhere(~np.isnan(xi) & ~np.isnan(eta) & (hst1pass['q'] > Q_MIN) & (hst1pass['q'] <= Q_MAX)).flatten()
 
-                    c = SkyCoord(ra=hst1pass['alpha'][argsel] * u.deg, dec=hst1pass['delta'][argsel] * u.deg, frame='icrs')
+                    c = SkyCoord(ra=hst1pass['ra'][argsel] * u.deg, dec=hst1pass['dec'][argsel] * u.deg, frame='icrs')
 
                     self.c_gdrx = self.c_gdrx.apply_space_motion(t_acs)
 
@@ -1056,7 +1053,7 @@ class SIPEstimator:
 
                 ## Calculate the normal coordinates of ALL the reference stars. We calculate the normal coordinates
                 ## relative to the normal triad of the reference catalogue's central point...
-                self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef, coords.getNormalTriad(c0))
+                self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef, self.pqr0)
 
                 ## ...then we extract the values and convert them to pixels
                 xiRef  = (self.refCat['xi'].values  * u.arcsec) / acsconstants.ACS_PLATESCALE.to(u.arcsec / u.pix)
@@ -1288,8 +1285,8 @@ class SIPEstimator:
                 hst1pass['etaRef'] = np.nan
                 hst1pass['resXi'] = np.nan
                 hst1pass['resEta'] = np.nan
-                hst1pass['alpha'] = np.nan
-                hst1pass['delta'] = np.nan
+                hst1pass['ra'] = np.nan
+                hst1pass['dec'] = np.nan
                 hst1pass['sourceID'] = np.zeros(len(hst1pass), dtype='<U24')
 
                 kf = model_selection.KFold(n_splits=nFolds)
@@ -1369,10 +1366,10 @@ class SIPEstimator:
                     coeffScaler[0::NAXIS] = self.scalerX
                     coeffScaler[1::NAXIS] = self.scalerY
 
-                    alpha0Im = float(hdu.header['CRVAL1'])
-                    delta0Im = float(hdu.header['CRVAL2'])
+                    ra0Im = float(hdu.header['CRVAL1'])
+                    dec0Im = float(hdu.header['CRVAL2'])
 
-                    xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([alpha0Im]), np.array([delta0Im]), 1)
+                    xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([ra0Im]), np.array([dec0Im]), 1)
 
                     chipCVResiduals = []
 
@@ -1588,7 +1585,7 @@ class SIPEstimator:
         return {column:[] for column in columns}
 
     def _writeData(self, rootname, filterName, chip, tObs, pa_v3, orientat, vaFactor, tExp, posTarg1, posTarg2,
-                   nIterTotal, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta, alpha0Im, delta0Im, CDMatrix, A, B, CX, CY, R):
+                   nIterTotal, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta, ra0Im, dec0Im, CDMatrix, A, B, CX, CY, R):
         self.data['rootname'].append(rootname)
         self.data['filter'].append(filterName)
         self.data['chip'].append(chip)
@@ -1606,8 +1603,8 @@ class SIPEstimator:
         self.data['rmsY'].append(rmsY)
         self.data['rmsXi'].append(rmsXi)
         self.data['rmsEta'].append(rmsEta)
-        self.data['crval1'].append(alpha0Im)
-        self.data['crval2'].append(delta0Im)
+        self.data['crval1'].append(ra0Im)
+        self.data['crval2'].append(dec0Im)
         for ii in range(NAXIS):
             for jj in range(NAXIS):
                 self.data['cd{}{}'.format(ii + 1, jj + 1)].append(CDMatrix[ii, jj + 1])
@@ -1774,16 +1771,16 @@ class SIPEstimator:
         if selection is None:
             selection = np.full(len(tab), True, dtype=bool)
 
-        tab['alpha'] = np.nan
-        tab['delta'] = np.nan
+        tab['ra'] = np.nan
+        tab['dec'] = np.nan
         tab['xi'] = np.nan
         tab['eta'] = np.nan
 
-        tab.loc[selection, 'alpha'], tab.loc[selection, 'delta'] = wcs.wcs_pix2world(tab.loc[selection, x].values,
-                                                                                     tab.loc[selection, y].values, 1)
+        tab.loc[selection, 'ra'], tab.loc[selection, 'dec'] = wcs.wcs_pix2world(tab.loc[selection, x].values,
+                                                                                tab.loc[selection, y].values, 1)
 
-        xi, eta = coords.getNormalCoordinates(SkyCoord(ra=tab.loc[selection, 'alpha'].values * u.deg,
-                                                       dec=tab.loc[selection, 'delta'].values * u.deg,
+        xi, eta = coords.getNormalCoordinates(SkyCoord(ra=tab.loc[selection, 'ra'].values * u.deg,
+                                                       dec=tab.loc[selection, 'dec'].values * u.deg,
                                                        frame='icrs'),
                                               pqr0)
 
@@ -2702,8 +2699,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                         hst1pass['etaRef'] = np.nan
                         hst1pass['resXi'] = np.nan  ## Residuals between predicted and true sky coordinates
                         hst1pass['resEta'] = np.nan
-                        hst1pass['alpha'] = np.nan  ## Predicted sky coordinates in equatorial frame
-                        hst1pass['delta'] = np.nan
+                        hst1pass['ra'] = np.nan  ## Predicted sky coordinates in equatorial frame
+                        hst1pass['dec'] = np.nan
                         hst1pass['sourceID'] = np.zeros(len(hst1pass), dtype='<U24')
 
                         resids_selection = resids['plateID'] == i
@@ -2857,16 +2854,17 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             xCorners = ((XXCorners * scalerArray) @ CX).flatten()
                             yCorners = ((XXCorners * scalerArray) @ CY).flatten()
 
-                            alpha0Im = float(hdu.header['CRVAL1'])
-                            delta0Im = float(hdu.header['CRVAL2'])
+                            ra0Im = float(hdu.header['CRVAL1'])
+                            dec0Im = float(hdu.header['CRVAL2'])
 
                             ## We calculate the CD Matrix used to transform the intermediate world coordinate
                             ## We take the reference coordinate to be the CRVAL1,2 in the header and a create a SkyCoord object
-                            c0Im = SkyCoord(ra=alpha0Im * u.deg, dec=delta0Im * u.deg, frame='icrs')
+                            c0Im = SkyCoord(ra=ra0Im * u.deg, dec=dec0Im * u.deg, frame='icrs')
 
                             ## Now we take the normal triad pqr_0 of the reference coordinate
                             pqr0Im = coords.getNormalTriad(c0Im)
 
+                            ## Select good quality stars
                             selection0 = (hst1pass['k'] == chip) & (hst1pass['q'] > 0) & (hst1pass['q'] <= self.qMax)
 
                             nStars0 = len(hst1pass['refCatIndex'][selection0].value)
@@ -2913,7 +2911,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                                                                                c0Im,
                                                                                                frame='icrs')
 
-                                    ## Replace the triad pqr_0 using the new value of CRVAL1, CRVAL2
+                                    ## Replace the triad pqr0 using the new value of CRVAL1, CRVAL2
                                     pqr0Im = coords.getNormalTriad(c0Im)
 
                                     ## Apply the CD Matrix to all sources in the chip, in order to obtain the new normal coordinates
@@ -2963,15 +2961,17 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                                         (((HCorners @ CDMatrix[1]) * u.deg) /
                                                          acsconstants.ACS_PLATESCALE).to_value(u.pix)])
 
-                                alpha0Im, delta0Im = c0Im.ra.value, c0Im.dec.value
+                                ra0Im, dec0Im = c0Im.ra.value, c0Im.dec.value
 
-                                xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([alpha0Im]), np.array([delta0Im]), 1)
+                                xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([ra0Im]), np.array([dec0Im]), 1)
 
                                 xi0  = float(self.wcsRef.to_header()['CRPIX1']) - xi0[0]
                                 eta0 = eta0[0] - float(self.wcsRef.to_header()['CRPIX2'])
 
                                 selection = (hst1pass['k'] == chip)
 
+                                ## Here the coordinates are centered to a common point, CRVAL1, CRVAL2 of
+                                ## the reference WCS
                                 hst1pass['xi'][selection]  = hst1pass['xi'][selection] + xi0
                                 hst1pass['eta'][selection] = hst1pass['eta'][selection] + eta0
 
@@ -3023,7 +3023,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                             self._writeData(rootname, filterName, chip, t_acs.decimalyear, pa_v3, orientat, vaFactor, tExp,
                                             posTarg1, posTarg2, 0, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta,
-                                            alpha0Im, delta0Im, CDMatrix, thisCoeffsA.flatten(), thisCoeffsB.flatten(),
+                                            ra0Im, dec0Im, CDMatrix, thisCoeffsA.flatten(), thisCoeffsB.flatten(),
                                             CX.flatten(), CY.flatten(), R)
 
                             ## print("RESIDUALS FOR {0:s}".format(chipTitle))
@@ -3034,15 +3034,15 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                         argsel = np.argwhere(~np.isnan(hst1pass['xi']) & ~np.isnan(hst1pass['eta'])).flatten()
 
-                        hst1pass['alpha'][argsel], hst1pass['delta'][argsel] = self.wcsRef.wcs_pix2world(
-                            hst1pass['xi'][argsel], hst1pass['eta'][argsel], 1)
+                        ## Calculate the equatorial coordinates and assign them to the table
+                        c = coords.getCelestialCoordinatesFromNormalCoordinates(hst1pass['xi'][argsel],
+                                                                                hst1pass['eta'][argsel], self.c0,
+                                                                                frame='icrs')
+                        hst1pass['ra'][argsel] = c.ra.value
+                        hst1pass['dec'][argsel] = c.dec.value
 
-                        hst1pass['sourceID'][argsel] = astro.generateSourceID(
-                            SkyCoord(ra=hst1pass['alpha'][argsel] * u.deg, dec=hst1pass['delta'][argsel] * u.deg,
-                                     frame='icrs'))
-
-                        ## hst1pass['alpha'][argsel] = c.ra.value
-                        ## hst1pass['delta'][argsel] = c.dec.value
+                        ## Based on the equatorial coordinates assign a source ID for each source
+                        hst1pass['sourceID'][argsel] = astro.generateSourceID(c)
 
                         ## Based on the equatorial coordinates assign a source ID for each source
                         ## hst1pass['sourceID'][argsel] = astro.generateSourceID(c)
@@ -3051,13 +3051,10 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                         ## criteria than before. We now only cross-match sources with 0 < q <= Q_MAX, for these are more likely
                         ## to be bona-fide point-sources (i.e. stars).
                         if self.cross_match:
-                            xi  = (hst1pass['xi'] * u.pix) * acsconstants.ACS_PLATESCALE
-                            eta = (hst1pass['eta'] * u.pix) * acsconstants.ACS_PLATESCALE
+                            argsel = np.argwhere(~np.isnan(hst1pass['xi']) & ~np.isnan(hst1pass['eta']) &
+                                                 (hst1pass['q'] > Q_MIN) & (hst1pass['q'] <= Q_MAX)).flatten()
 
-                            argsel = np.argwhere(~np.isnan(xi) & ~np.isnan(eta) & (hst1pass['q'] > Q_MIN) & (
-                                        hst1pass['q'] <= Q_MAX)).flatten()
-
-                            c = SkyCoord(ra=hst1pass['alpha'][argsel] * u.deg, dec=hst1pass['delta'][argsel] * u.deg,
+                            c = SkyCoord(ra=hst1pass['ra'][argsel] * u.deg, dec=hst1pass['dec'][argsel] * u.deg,
                                          frame='icrs')
 
                             self.c_gdrx = self.c_gdrx.apply_space_motion(t_acs)
@@ -3428,10 +3425,10 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                         self.rootnamesAll[jjj].append(np.full(nData, rootname, dtype=object))
 
                         ## Initialize the shift in x and y using the central sky coordinates of the image
-                        alpha0Im = float(hdu.header['CRVAL1'])
-                        delta0Im = float(hdu.header['CRVAL2'])
+                        ra0Im = float(hdu.header['CRVAL1'])
+                        dec0Im = float(hdu.header['CRVAL2'])
 
-                        xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([alpha0Im]), np.array([delta0Im]), 1)
+                        xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([ra0Im]), np.array([dec0Im]), 1)
 
                         self.dxAll[jjj].append(xi0[0])
                         self.dyAll[jjj].append(eta0[0])

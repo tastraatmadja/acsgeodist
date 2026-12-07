@@ -128,14 +128,13 @@ class SourceCollector:
 
             cat = None
             df_cat = None
-            obsData = []
+            obsData = None
+            source_indices = []
 
             nFilesTotal = 0
             nRowsTotal = 0
             tMin, tMax = +np.inf, -np.inf
             timeRange = 0.0
-
-            progstar_index = -1
 
             print("Collecting sources...")
             file_dict = {}
@@ -145,6 +144,7 @@ class SourceCollector:
                                 fit_summary_table_filenames], ignore_index=True)
 
             n_write = 0
+            i0 = 0
             for i_file, resids_filename in enumerate(resids_filenames):
                 start_time_read = time.time()
                 rootname = os.path.basename(resids_filename).split('_')[0]
@@ -199,8 +199,10 @@ class SourceCollector:
 
                     xi, eta = coords.getNormalCoordinates(c, self.pqr0)
 
+                    '''
                     df['xi'] = xi.to_value(u.arcsec)
                     df['eta'] = eta.to_value(u.arcsec)
+                    '''
 
                     if (time_tcb < tMin):
                         tMin = time_tcb
@@ -211,10 +213,13 @@ class SourceCollector:
 
                     ## Populate the reference catalog, names list, and observation data
                     ## with the data from the first epochs
-                    if (len(obsData) <= 0):
+                    if (len(source_indices) <= 0):
+                        source_indices = [[i + i0] for i in range(n_sources)]
                         cat = SkyCoord(c, copy=True)
-                        obsData = [[df.iloc[[i]].copy(deep=True)] for i in range(n_sources)]
+                        obsData = df.copy(deep=True)
                     else:
+                        obsData = pd.concat([obsData, df], ignore_index=True)
+
                         ## We do cross-matching with reference catalog after space motions are applied
                         idx, d2d, _ = c.match_to_catalog_sky(cat.apply_space_motion(tObs))
 
@@ -223,13 +228,14 @@ class SourceCollector:
                         matches = self._match_and_remove_duplicates(idx, d2d_pix)
 
                         for ii, matchIdx in zip(np.flatnonzero(matches), idx[matches]):
-                            obsData[matchIdx].append(df.iloc[[ii]])
+                            source_indices[matchIdx].append(ii + i0)
 
                         for ii in np.flatnonzero(~matches):
-                            obsData.append([df.iloc[[ii]]])
+                            source_indices.append([ii+i0])
 
                         cat = astro.concatenate(cat, c[np.flatnonzero(~matches)])
 
+                    i0 += n_sources
                     if verbose:
                         elapsed_time = time.time() - start_time_read
                         print("{0:d}, dt = {1:0.6f} yr, Elapsed time: {2:s}".format(len(obsData), timeRange,
@@ -270,11 +276,11 @@ class SourceCollector:
                         refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_{1:0.1f}_tmp.csv'.format(outdir,
                                                                                               self.tRef.tcb.decimalyear)
                         df_cat.to_csv(refcat_filename_tmp, index=False)
-                '''
-                if (test and (i_file >= 59)):
+
+                if (test and (i_file >= 99)):
                     print(timeRange)
-                    return cat, d2d_pix, obsData, df_cat
-                ''';
+                    return cat, source_indices, obsData
+                    ## return cat, d2d_pix, obsData, df_cat
 
             this_min_n_obs = np.argmin([self.min_n_obs, df_cat.n_obs.max()])
             print("MINIMUM NUMBER OF EPOCHS:", self.min_n_obs, this_min_n_obs, end=' ')
