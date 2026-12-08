@@ -3030,13 +3030,16 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             ## print(hst1pass.to_pandas().loc[selection, ['resXi', 'resEta']].describe())
 
                             elapsedTime = time.time() - startTime
-                            print("FITTING DONE FOR {0:s},".format(chipTitle), "elapsed time:", convertTime(elapsedTime), end='. ')
+                            print("FITTING DONE FOR {0:s},".format(chipTitle), "elapsed time:", convertTime(elapsedTime),
+                                  end='. ')
 
                         argsel = np.argwhere(~np.isnan(hst1pass['xi']) & ~np.isnan(hst1pass['eta'])).flatten()
 
+                        xi_arcsec = (hst1pass['xi'][argsel] * u.pix * acsconstants.ACS_PLATESCALE).to(u.arcsec)
+                        eta_arcsec = (hst1pass['eta'][argsel] * u.pix * acsconstants.ACS_PLATESCALE).to(u.arcsec)
+
                         ## Calculate the equatorial coordinates and assign them to the table
-                        c = coords.getCelestialCoordinatesFromNormalCoordinates(hst1pass['xi'][argsel],
-                                                                                hst1pass['eta'][argsel], self.c0,
+                        c = coords.getCelestialCoordinatesFromNormalCoordinates(xi_arcsec, eta_arcsec, self.c0,
                                                                                 frame='icrs')
                         hst1pass['ra'][argsel] = c.ra.value
                         hst1pass['dec'][argsel] = c.dec.value
