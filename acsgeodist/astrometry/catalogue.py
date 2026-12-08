@@ -10,6 +10,7 @@ from astropy.io import fits
 from astropy.time import Time
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
+from itertools import chain
 import multiprocessing as mp
 import numpy as np
 import pandas as pd
@@ -257,18 +258,6 @@ class SourceCollector:
                     tMin, tMax = time_tcb, -np.inf
                     n_write += 1
 
-                    if write_tmp_obsdata:
-                        print("Writing observation to a temporary file...")
-                        all_obsdata_filename_tmp = '{0:s}/individualObservations_tmp.h5'.format(outdir)
-                        with pd.HDFStore(all_obsdata_filename_tmp, 'w') as store:
-                            for i_source, this_source_indices in enumerate(source_indices):
-                                if (len(this_source_indices) >= self.min_n_obs):
-                                    store.append('ACS{0:09d}'.format(i_source),
-                                                 obsdata.iloc[this_source_indices].reset_index(drop=True),
-                                                 index=False, append=True, format='table', complevel=None,
-                                                 min_itemsize=64)
-                        print("Observation data written to {:s}".format(all_obsdata_filename_tmp))
-
                     print("N_SOURCES (SO FAR):", len(cat), len(source_indices),
                           "Time range: {0:0.3f} yr".format(timeRange))
                     print("Calculating proper motion while updating the reference catalog...")
@@ -282,7 +271,7 @@ class SourceCollector:
                                                                                               self.tRef.tcb.decimalyear)
                         df_cat.to_csv(refcat_filename_tmp, index=False)
 
-                    return cat, df_cat, obsdata, source_indices
+                    ## return cat, df_cat, obsdata, source_indices
 
                 '''
                 if (test and (i_file >= 199)):
@@ -378,7 +367,7 @@ class SourceCollector:
         _t0 = deepcopy(t0)
 
     def _solveAstrometry(self, slice_input):
-        this_job_df_refcat = []
+        df_cat_out = []
         obsdata_out = []
         source_indices_out = []
         for this_source_indices in _source_indices[slice_input]:
@@ -387,10 +376,10 @@ class SourceCollector:
                                                    _pqr0, t0=_t0, max_n_model=-1, models=[self.max_n_model-1],
                                                    accept_max_model=True, min_dt=self.min_time_range_astrometry,
                                                    max_iter=100, update_weights=self.update_weights)
-            this_job_df_refcat.append(df_cat)
+            df_cat_out.append(df_cat)
             obsdata_out.append(df_obs)
             source_indices_out.append(this_source_indices)
-        return this_job_df_refcat, obsdata_out, source_indices_out
+        return df_cat_out, obsdata_out, source_indices_out
 
     def generate_astrometric_catalog(self, obsdata, source_indices, pqr0, t0, max_n_model=3, update_weights=True,
                                      nCPUs=-1):
@@ -407,19 +396,21 @@ class SourceCollector:
         tasks = [slice(i * delta, min((i + 1) * delta, len(source_indices)), 1) for i in range(nSplit)]
 
         df_refcat = []
+        obsdata_out = []
+        source_indices_out = []
         context = mp.get_context("fork")
         with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                  initializer=self._init_worker,
                                  initargs=(obsdata, source_indices, pqr0, t0)) as executor:
-            for this_job_df_refcat, obsdata_out, source_indices_out in executor.map(self._solveAstrometry,
+            for this_job_df_refcat, this_obsdata, this_source_indices in executor.map(self._solveAstrometry,
                                                                                     tasks):
                 df_refcat.extend(this_job_df_refcat)
-                for this_source_indices, this_obsdata_out in zip(source_indices_out, obsdata_out):
-                    obsdata.iloc[this_source_indices] = this_obsdata_out
+                obsdata_out.extend(this_obsdata)
+                source_indices_out.extend(this_source_indices)
 
         df_refcat = pd.concat(df_refcat, ignore_index=True)
 
-        print("Entry size:", len(df_refcat), len(source_indices))
+        print("Entry size:", len(df_refcat), len(source_indices_out))
 
         ## This part identifies duplicate sources and merge the obsdata. We do this by
         ## Finding neighbors within 5 pixels from each other, merge the obsdata of these
@@ -443,56 +434,62 @@ class SourceCollector:
         n_neighbors = np.array([indices.size for indices in ind])
         argsel = np.argwhere(n_neighbors > 1).flatten()
 
-        '''
         if (argsel.size > 0):
             print("Found {0:d} duplicates among {1:d} entries! Removing duplicates...".format(argsel.size,
                                                                                               xi.size), end= ' ')
             ## Build the list of indices to be removed, and merge duplicate obsdata
             remove_list = set()
-            obsdata_to_be_merged = []
+            source_indices_to_be_merged = []
             for i, primary_index in enumerate(argsel):
                 if (primary_index not in remove_list):
                     neighbor_indices = ind[primary_index]
                     ## print(primary_index, neighbor_indices, source_names)
-                    obsdata_to_be_merged.append([pd.concat([obsdata[neighbor_index][0]
-                                                           for neighbor_index in neighbor_indices],
-                                                           ignore_index=True).reset_index(drop=True)])
+                    merged_indices = sorted(chain.from_iterable(source_indices_tmp[neighbor_index]
+                                                                for neighbor_index in neighbor_indices))
+                    source_indices_to_be_merged.append(merged_indices)
                     remove_list.update(neighbor_indices)
 
-            ## Rebuild the obsdata, epoch measurements, and reference catalog, removing duplicate
-            ## entries.
-            obsdata = [this_obsdata for i, this_obsdata in enumerate(obsdata) if i not in remove_list]
+            ## Rebuild the obsdata, epoch measurements, and reference catalog, removing duplicate entries
+            obsdata_out = [this_obsdata for i, this_obsdata in enumerate(obsdata_out) if i not in remove_list]
+            source_indices_out = [this_source_indices for i, this_source_indices in enumerate(source_indices_out)
+                                  if i not in remove_list]
             df_refcat = pd.concat([df_refcat.iloc[[i]] for i in range(len(df_refcat)) if i not in remove_list],
                                   ignore_index=True)
 
-            ## Run the loop to calculate the astrometric solution on the new obsdata
-            n_merged = len(obsdata_to_be_merged)
+            ## Run the loop again to calculate the astrometric solution on the merged source indices
+            n_merged = len(source_indices_to_be_merged)
             delta = int(np.ceil(n_merged / nSplit))
             tasks = [slice(i * delta, min((i + 1) * delta, n_merged), 1) for i in range(nSplit)]
 
             print("Getting astrometric solution for the merged sources...")
             df_refcat_to_add = []
-            obsdata_to_be_merged_tmp = []
             with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                      initializer=self._init_worker,
-                                     initargs=(obsdata_to_be_merged, pqr0, t0)) as executor:
-                for this_job_df_refcat, this_obsdata in executor.map(self._solveAstrometry, tasks):
+                                     initargs=(obsdata, source_indices_to_be_merged, pqr0, t0)) as executor:
+                for this_job_df_refcat, this_obsdata, this_source_indices in executor.map(self._solveAstrometry,
+                                                                                          tasks):
                     df_refcat_to_add.extend(this_job_df_refcat)
-                    obsdata_to_be_merged_tmp.extend(this_obsdata)
+                    obsdata_out.extend(this_obsdata)
+                    source_indices_out.extend(this_source_indices)
 
-            obsdata_to_be_merged = obsdata_to_be_merged_tmp
+            ## Merge the duplicate reference catalogue into a single catalog
+            df_refcat = pd.concat([df_refcat, pd.concat(df_refcat_to_add, ignore_index=True)], ignore_index=True)
 
-            df_refcat_to_add = pd.concat(df_refcat_to_add, ignore_index=True)
-
-            ## Merge the new entries for obsdata, epoch measurements, and reference catalog into
-            ## the existing ones
-            obsdata.extend(obsdata_to_be_merged)
-            df_refcat = pd.concat([df_refcat, df_refcat_to_add], ignore_index=True)
-
-            print("New size of entries:", len(obsdata), len(df_refcat))
+            print("New size of entries:", len(source_indices_out), len(df_refcat))
         else:
             print("No duplicate found!")
-        ''';
+
+        ## Update the obsdata
+        source_indices = deepcopy(source_indices_out)
+        for i, this_source_indices in enumerate(source_indices):
+            obsdata.iloc[this_source_indices] = obsdata_out[i].copy(deep=True)
+
+        obsdata_out = obsdata_out[0:0]
+        source_indices_out = source_indices_out[0:0]
+
+        del obsdata_out
+        del source_indices_out
+        gc.collect()
 
         ## Add more reason for a star to be unusable due to its high RMS
         median_rms = df_refcat.loc[df_refcat['rms'] > 0, 'rms'].median()
