@@ -103,7 +103,7 @@ class SIPEstimator:
         self.cross_match = cross_match
 
         if self.cross_match:
-            Gaia.MAIN_GAIA_TABLE = "gaiadr3.gaia_source"
+            Gaia.MAIN_GAIA_TABLE = "gaiadr4.gaia_source"
             Gaia.ROW_LIMIT       = -1
 
             self.min_ruwe = min_ruwe
@@ -115,7 +115,7 @@ class SIPEstimator:
 
             g = g[gaia_selection]
 
-            self.gdrx_id = np.array(['GDR3_{0:d}'.format(sourceID) for sourceID in g['source_id']], dtype=str)
+            self.gdrx_id = np.array(['GDR4_{0:d}'.format(sourceID) for sourceID in g['source_id']], dtype=str)
 
             self.c_gdrx = SkyCoord(ra=g['ra'].value * u.deg, dec=g['dec'].value * u.deg,
                               pm_ra_cosdec=g['pmra'].value * u.mas / u.yr, pm_dec=g['pmdec'].value * u.mas / u.yr,
@@ -1792,8 +1792,8 @@ class SIPEstimator:
 class TimeDependentBSplineEstimator(SIPEstimator):
     def __init__(self, tMin, tMax, referenceCatalog, referenceWCS, tRef0, pOrderIndiv, pOrder, kOrder, nKnots,
                  detectorName='WFC', qMax=0.5, min_n_app=3, max_pix_tol=1.0, min_n_refstar=100, min_t_exp=99.0,
-                 min_refstar_ratio=0.6, max_pos_targs=0.0, individualZP=True, make_lithographic_and_filter_mask_corrections=True,
-                 own_d2imtable=True, cross_match=True):
+                 min_refstar_ratio=0.6, max_pos_targs=0.0, individualZP=True,
+                 make_lithographic_and_filter_mask_corrections=True, own_d2imtable=True, cross_match=True):
         super().__init__(referenceCatalog, referenceWCS, tRef0, qMax=qMax, min_n_app=min_n_app, max_pix_tol=max_pix_tol,
                        min_n_refstar=min_n_refstar, min_refstar_ratio=min_refstar_ratio,
                        make_lithographic_and_filter_mask_corrections=make_lithographic_and_filter_mask_corrections,

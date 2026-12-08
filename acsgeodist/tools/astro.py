@@ -491,9 +491,6 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
 
         best_cov = deepcopy(cov)
 
-        if update_weights:
-            df['weights'] = w
-
         best_rms = 0.0
         best_red_chi_sq = 0.0
         best_model = -1
