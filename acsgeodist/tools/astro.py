@@ -396,6 +396,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
                         X = X[~rejected]
                         y = y[~rejected]
                         w = w[~rejected]
+                        r = r[~rejected]
 
                         indices = indices[~rejected[::NAXIS]]
 

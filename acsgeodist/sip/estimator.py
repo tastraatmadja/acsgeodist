@@ -3033,13 +3033,14 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             print("FITTING DONE FOR {0:s},".format(chipTitle), "elapsed time:", convertTime(elapsedTime),
                                   end='. ')
 
+                        ## Assign name for each sources in each chip. We first grab the xi, eta from the catalogue.
+                        xi = (hst1pass['xi'] * u.pix * acsconstants.ACS_PLATESCALE).to(u.arcsec)
+                        eta = (hst1pass['eta'] * u.pix * acsconstants.ACS_PLATESCALE).to(u.arcsec)
+
                         argsel = np.argwhere(~np.isnan(hst1pass['xi']) & ~np.isnan(hst1pass['eta'])).flatten()
 
-                        xi_arcsec = (hst1pass['xi'][argsel] * u.pix * acsconstants.ACS_PLATESCALE).to(u.arcsec)
-                        eta_arcsec = (hst1pass['eta'][argsel] * u.pix * acsconstants.ACS_PLATESCALE).to(u.arcsec)
-
                         ## Calculate the equatorial coordinates and assign them to the table
-                        c = coords.getCelestialCoordinatesFromNormalCoordinates(xi_arcsec, eta_arcsec, self.c0,
+                        c = coords.getCelestialCoordinatesFromNormalCoordinates(xi[argsel], eta[argsel], self.c0,
                                                                                 frame='icrs')
                         hst1pass['ra'][argsel] = c.ra.value
                         hst1pass['dec'][argsel] = c.dec.value
