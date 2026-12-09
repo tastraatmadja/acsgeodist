@@ -444,7 +444,7 @@ class SourceCollector:
                 if (primary_index not in remove_list):
                     neighbor_indices = ind[primary_index]
                     ## print(primary_index, neighbor_indices, source_names)
-                    merged_indices = sorted(chain.from_iterable(source_indices_tmp[neighbor_index]
+                    merged_indices = sorted(chain.from_iterable(source_indices_out[neighbor_index]
                                                                 for neighbor_index in neighbor_indices))
                     source_indices_to_be_merged.append(merged_indices)
                     remove_list.update(neighbor_indices)
