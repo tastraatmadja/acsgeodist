@@ -11,6 +11,7 @@ from astropy.time import Time
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
 from itertools import chain
+import logging
 import multiprocessing as mp
 import numpy as np
 import pandas as pd
@@ -20,10 +21,18 @@ from sklearn.linear_model import LinearRegression
 import warnings
 from erfa import ErfaWarning
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+
 warnings.filterwarnings("ignore", category=ErfaWarning)
 
 from acsgeodist import acsconstants
 from acsgeodist.tools import astro, coords, reader, sip, stat, time as timetools
+
+logger = logging.getLogger(__name__)
 
 N_WRITE = 100
 
@@ -118,7 +127,7 @@ class SourceCollector:
 
         n_files = len(resids_filenames)
 
-        print("NUMBER OF FILES:", n_files)
+        logger.info("NUMBER OF FILES: {0:d}".format(n_files))
 
         all_obsdata_filename = '{0:s}/individualObservations.h5'.format(outdir)
         refcat_filename = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}.csv'.format(outdir, self.tRef.tcb.jyear)
@@ -137,7 +146,7 @@ class SourceCollector:
             tMin, tMax = +np.inf, -np.inf
             timeRange = 0.0
 
-            print("Collecting sources...")
+            logger.info("Collecting sources...")
             file_dict = {}
             obsdata_by_file = []
 
@@ -167,9 +176,8 @@ class SourceCollector:
 
                 process = (tExp > self.min_t_exp) and (nStars > self.min_n_stars) and (posTarg <= self.max_pos_targs)
 
-                if verbose:
-                    print("{0:d}/{1:d}: {2:s}".format((i_file+1), n_files, rootname), end=' ')
-                    print("T_EXP = {0:0.1f} s, N_STARS = {1:d}.".format(tExp, nStars), end=' ')
+                text = "{0:d}/{1:d}: {2:s} {3:0.3f}".format((i_file + 1), n_files, rootname, time_tcb)
+                text += " T_EXP = {0:0.1f} s, N_STARS = {1:d}.".format(tExp, nStars)
 
                 if process:
                     df = pd.read_csv(resids_filename)
@@ -189,8 +197,7 @@ class SourceCollector:
 
                     n_sources = len(df)
 
-                    if verbose:
-                        print(n_sources, end=' ')
+                    text += " {0:d}".format(n_sources)
 
                     df['xi'] = (df['xi'].values * u.pix * acsconstants.ACS_PLATESCALE).to_value(u.arcsec)
                     df['eta'] = (df['eta'].values * u.pix * acsconstants.ACS_PLATESCALE).to_value(u.arcsec)
@@ -246,21 +253,20 @@ class SourceCollector:
                     i0 += n_sources
                     if verbose:
                         elapsed_time = time.time() - start_time_read
-                        print("{0:d} {1:d}, dt = {2:0.6f} yr, Elapsed time: {3:s}".format(len(cat), len(obsdata), timeRange,
-                                                                                    timetools.convertTime(elapsed_time)),
-                              end=' ')
-                elif verbose:
-                    print("SKIPPED!", end=' ')
+                        text += " {0:d} {1:d}, dt = {2:0.6f} yr, Elapsed time: {3:s}".format(len(cat), len(obsdata), timeRange, timetools.convertTime(elapsed_time))
+                        logger.info(text)
 
-                if verbose:
-                    print()
+                elif verbose:
+                    text += " SKIPPED!"
+                    logger.info(text)
+
                 if ((timeRange > self.min_time_range_write) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
                     n_write += 1
 
-                    print("N_SOURCES (SO FAR):", len(cat), len(source_indices),
-                          "Time range: {0:0.3f} yr".format(timeRange))
-                    print("Calculating proper motion while updating the reference catalog...")
+                    logger.info("N_SOURCES (SO FAR): {0:d} {1:d}".format(len(cat), len(source_indices))+
+                          " Time range: {0:0.3f} yr".format(timeRange))
+                    logger.info("Calculating proper motion while updating the reference catalog...")
                     cat, df_cat, obsdata, source_indices = self.generate_astrometric_catalog(obsdata, source_indices,
                                                                                              self.pqr0, self.tRef,
                                                                                              max_n_model=self.max_n_model,
@@ -275,21 +281,21 @@ class SourceCollector:
 
                 '''
                 if (test and (i_file >= 199)):
-                    print(timeRange)
+                    logger.info(timeRange)
                     return cat, df_cat, source_indices, obsdata
                     ## return cat, d2d_pix, obsdata, df_cat
                 ''';
 
             this_min_n_obs = np.argmin([self.min_n_obs, df_cat.n_obs.max()])
-            print("MINIMUM NUMBER OF EPOCHS:", self.min_n_obs, this_min_n_obs, end=' ')
-
-            print(df_cat['n_epochs'].max())
+            logger.info("MINIMUM NUMBER OF EPOCHS: {0:d} {1:d} {2:d}".format(self.min_n_obs,
+                                                                             this_min_n_obs,
+                                                                             df_cat['n_epochs'].max()))
 
             selection = (df_cat['n_obs'] >= this_min_n_obs) & (df_cat['dt'] > self.min_time_range_astrometry)
 
             argsel = np.argwhere(selection).flatten()
 
-            print("Found {} eligible sources!".format(argsel.size))
+            logger.info("Found {} eligible sources!".format(argsel.size))
 
             ## Writing the reference catalog
             df_cat.loc[argsel].to_csv(refcat_filename, index=False)
@@ -319,12 +325,12 @@ class SourceCollector:
             if (not self.rewrite_obsdata):
                 elapsed_time = time.time() - start_time_all
 
-                print("ALL DONE! Elapsed time:", timetools.convertTime(elapsed_time))
+                logger.info("ALL DONE! Elapsed time: {0:s}".format(timetools.convertTime(elapsed_time)))
 
                 return all_obsdata_filename, refcat_filename
             else:
                 ## Rewriting observation data
-                print("Writing observation data to files...")
+                logger.info("Writing observation data to files...")
                 start_time_rewrite = time.time()
 
                 if (not os.path.exists(obsdata_outdir)):
@@ -341,14 +347,14 @@ class SourceCollector:
                                                                                          index=False)
                             obsdata_filenames.append(obsdata_filename)
 
-                print("Finished writing redistributed observation data into files! Elapsed time: {:s}".format(
+                logger.info("Finished writing redistributed observation data into files! Elapsed time: {:s}".format(
                     timetools.convertTime(time.time() - start_time_rewrite)))
 
                 gc.collect()
 
                 elapsed_time = time.time() - start_time_all
 
-                print("ALL DONE! Elapsed time:", timetools.convertTime(elapsed_time))
+                logger.info("ALL DONE! Elapsed time: {0:s}".format(timetools.convertTime(elapsed_time)))
                 return all_obsdata_filename, refcat_filename, obsdata_filenames
 
     def _concatenate_obsdata(self, item):
@@ -388,7 +394,7 @@ class SourceCollector:
 
         nSplit = nCPUs
 
-        print("Finding astrometric solution for {0:d} sources with {1:d} CPUs...".format(len(source_indices),
+        logger.info("Finding astrometric solution for {0:d} sources with {1:d} CPUs...".format(len(source_indices),
                                                                                          nSplit))
         start_time = time.time()
 
@@ -410,7 +416,7 @@ class SourceCollector:
 
         df_refcat = pd.concat(df_refcat, ignore_index=True)
 
-        print("Entry size:", len(df_refcat), len(source_indices_out))
+        logger.info("Entry size: {0:d} {1:d}".format(len(df_refcat), len(source_indices_out)))
 
         ## This part identifies duplicate sources and merge the obsdata. We do this by
         ## Finding neighbors within 5 pixels from each other, merge the obsdata of these
@@ -435,33 +441,44 @@ class SourceCollector:
         argsel = np.argwhere(n_neighbors > 1).flatten()
 
         if (argsel.size > 0):
-            print("Found {0:d} duplicates among {1:d} entries! Removing duplicates...".format(argsel.size,
-                                                                                              xi.size), end= ' ')
+            logger.info("Found {0:d} duplicates among {1:d} entries! Removing duplicates...".format(argsel.size,
+                                                                                              xi.size))
             ## Build the list of indices to be removed, and merge duplicate obsdata
             remove_list = set()
             source_indices_to_be_merged = []
             for i, primary_index in enumerate(argsel):
                 if (primary_index not in remove_list):
                     neighbor_indices = ind[primary_index]
-                    ## print(primary_index, neighbor_indices, source_names)
+                    ## logger.info(primary_index, neighbor_indices, source_names)
                     merged_indices = sorted(chain.from_iterable(source_indices_out[neighbor_index]
                                                                 for neighbor_index in neighbor_indices))
                     source_indices_to_be_merged.append(merged_indices)
                     remove_list.update(neighbor_indices)
 
             ## Rebuild the obsdata, epoch measurements, and reference catalog, removing duplicate entries
+            ## logger.info("Rebuilding observation data, source indices list, and reference catalogue...")
+            logger.info("Rebuilding observation data...")
             obsdata_out = [this_obsdata for i, this_obsdata in enumerate(obsdata_out) if i not in remove_list]
+
+            logger.info("Rebuilding the source indices list...")
             source_indices_out = [this_source_indices for i, this_source_indices in enumerate(source_indices_out)
                                   if i not in remove_list]
-            df_refcat = pd.concat([df_refcat.iloc[[i]] for i in range(len(df_refcat)) if i not in remove_list],
-                                  ignore_index=True)
 
+            logger.info("Rebuilding the reference catalogue...")
+            mask = np.ones(len(df_refcat), dtype=bool)
+            mask[list(remove_list)] = False  # remove_list holds positional indices
+            df_refcat = df_refcat[mask].reset_index(drop=True)
+
+            logger.info("New entry size: {0:d} {1:d} {2:d}".format(len(df_refcat),
+                                                                   len(source_indices_out),
+                                                                   len(obsdata_out)))
+
+            logger.info("Getting astrometric solution for the merged sources...")
             ## Run the loop again to calculate the astrometric solution on the merged source indices
             n_merged = len(source_indices_to_be_merged)
             delta = int(np.ceil(n_merged / nSplit))
             tasks = [slice(i * delta, min((i + 1) * delta, n_merged), 1) for i in range(nSplit)]
 
-            print("Getting astrometric solution for the merged sources...")
             df_refcat_to_add = []
             with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                      initializer=self._init_worker,
@@ -475,9 +492,9 @@ class SourceCollector:
             ## Merge the duplicate reference catalogue into a single catalog
             df_refcat = pd.concat([df_refcat, pd.concat(df_refcat_to_add, ignore_index=True)], ignore_index=True)
 
-            print("New size of entries:", len(source_indices_out), len(df_refcat))
+            logger.info("New size of entries: {0:d} {1:d}".format(len(source_indices_out), len(df_refcat)))
         else:
-            print("No duplicate found!")
+            logger.info("No duplicate found!")
 
         ## Update the obsdata
         source_indices = deepcopy(source_indices_out)
@@ -497,7 +514,7 @@ class SourceCollector:
         df_refcat.loc[unusable, 'problem'] = astro.RMS_TOO_LARGE
         df_refcat.loc[unusable, 'usable'] = False
 
-        print("DONE! Elapsed time: {0:s}".format(timetools.convertTime(time.time() - start_time)))
+        logger.info("DONE! Elapsed time: {0:s}".format(timetools.convertTime(time.time() - start_time)))
         return SkyCoord(ra=df_refcat[astro.PARAM_NAMES[0]].values * u.deg,
                         dec=df_refcat[astro.PARAM_NAMES[1]].values * u.deg,
                         pm_ra_cosdec=df_refcat[astro.PARAM_NAMES[2]].values * (u.mas / u.yr),
@@ -569,16 +586,16 @@ class SourceCollector:
 
                     nImages += selected_time.size
 
-                    print(ppp, ss, selected_time.size, selected_time.min().values, selected_time.max().values, dt)
-                print()
+                    logger.info(ppp, ss, selected_time.size, selected_time.min().values, selected_time.max().values, dt)
+                logger.info()
 
             tMins = np.sort(np.array(tMins))
             tMaxs = np.sort(np.array(tMaxs))
 
             tBins = np.hstack([tMins, tMaxs[-1] + 1.0 / 365.25])
 
-            print("TOTAL_NUMBER_OF_IMAGES:", nImages)
-            print("NUMBER_OF_TIME_BINS:", tBins.size)
+            logger.info("TOTAL_NUMBER_OF_IMAGES:", nImages)
+            logger.info("NUMBER_OF_TIME_BINS:", tBins.size)
 
             df_timeBins = pd.DataFrame(
                 data={'epochID': np.arange(0, tBins.size - 1, dtype=int), 'tMin': tBins[0:-1], 'tMax': tBins[1:]})
@@ -597,7 +614,7 @@ class SourceCollector:
 
         nFiles = len(residsFilenames)
 
-        print("NUMBER OF FILES:", nFiles)
+        logger.info("NUMBER OF FILES:", nFiles)
 
         startTimeAll = time.time()
 
@@ -659,7 +676,7 @@ class SourceCollector:
 
             process = (tExp > self.min_t_exp) and (nStars > self.min_n_stars) and (posTarg <= self.max_pos_targs)
 
-            print(i, os.path.basename(residsFile), rootname, epochID, tExp, nStars, posTarg, "PROCESS:", process, end='')
+            logger.info(i, os.path.basename(residsFile), rootname, epochID, tExp, nStars, posTarg, "PROCESS:", process, end='')
 
             if process:
                 done = False
@@ -667,11 +684,11 @@ class SourceCollector:
                 if (rootname in fileDone):
                     done = True
 
-                print(" DONE:", done, end='')
+                logger.info(" DONE:", done, end='')
 
                 if (not done):
-                    print('.')
-                    print("Processing {0:s}... ".format(rootname), end='')
+                    logger.info('.')
+                    logger.info("Processing {0:s}... ".format(rootname), end='')
                     if (tObs.tcb.jyear < tMin):
                         tMin = tObs.tcb.jyear
                     if (tObs.tcb.jyear > tMax):
@@ -790,28 +807,28 @@ class SourceCollector:
                                                        calculate_proper_motion=calculatePM)
                     names   = astro.generateSourceID(catalog)
 
-                    print(len(names), len(catalog), len(obsdata), len(deltaT), nRowsTotal,
+                    logger.info(len(names), len(catalog), len(obsdata), len(deltaT), nRowsTotal,
                           "{0:0.6f}".format(timeRange), end='')
 
                     thisFileDone.append(rootname)
 
                     elapsedTime = time.time() - startTime
 
-                    print(" DONE PROCESSING {0:s}! Elapsed time: {1:s}".format(rootname, convertTime(elapsedTime)))
+                    logger.info(" DONE PROCESSING {0:s}! Elapsed time: {1:s}".format(rootname, convertTime(elapsedTime)))
                 else:
-                    print(". File has been worked out. Skipping file...")
+                    logger.info(". File has been worked out. Skipping file...")
             else:
-                print(".")
+                logger.info(".")
 
             if ((((i % nWrite) == 0) and (i > 0)) or (i == iterate[-1])):
                 if ((len(names) > 0) and (len(obsdata) > 0)):
-                    print("Writing observation data and flushing out the dictionary...")
+                    logger.info("Writing observation data and flushing out the dictionary...")
 
                     startTimeFlush = time.time()
 
                     argsel = np.argwhere(np.array(nObsData) >= self.min_n_obs).flatten()
 
-                    print("NUMBER OF SOURCES SO FAR (SELECTED):", len(nEpochs), len(argsel))
+                    logger.info("NUMBER OF SOURCES SO FAR (SELECTED):", len(nEpochs), len(argsel))
 
                     mode = 'w'
 
@@ -858,12 +875,12 @@ class SourceCollector:
                     gc.collect()
 
                     elapsedTime = time.time() - startTimeFlush
-                    print("DONE FLUSHING! Elapsed time:", convertTime(elapsedTime))
+                    logger.info("DONE FLUSHING! Elapsed time:", convertTime(elapsedTime))
 
 
         elapsedTime = time.time() - startTimeAll
 
-        print("ALL DONE! Elapsed time:", convertTime(elapsedTime))
+        logger.info("ALL DONE! Elapsed time:", convertTime(elapsedTime))
 
         return obsdataFilenameAll, nObsDataFilename
         ''';
@@ -909,8 +926,8 @@ class SourceCollector:
             if (tRef is not None):
                 self.tRef = deepcopy(tRef)
 
-            print("SELECTED {0:d} SOURCES!".format(selection[selection].shape[0]))
-            print("P_VALUE THRESHOLD FOR MODEL SELECTION:", self.n_sigma_threshold, "SIGMA")
+            logger.info("SELECTED {0:d} SOURCES!".format(selection[selection].shape[0]))
+            logger.info("P_VALUE THRESHOLD FOR MODEL SELECTION:", self.n_sigma_threshold, "SIGMA")
 
             columns = ['sourceID', 'tMin', 'tMax', 'nObs', 'nEpoch', 'meanMag', 'medianQ', 'bestModel', 'LR', 'pVal',
                        'nSigma', 'pMD', 'rms', 'nEff', 'xi0', 'eta0', 'pm_xi', 'pm_eta', 'parallax']
@@ -955,7 +972,7 @@ class SourceCollector:
 
                     nObs = t.size
 
-                    ## print(i, sourceID, refCatID, nEpochs, nObs)
+                    ## logger.info(i, sourceID, refCatID, nEpochs, nObs)
 
                     if (maxNModel > 2) and (imageDir is not None):
                         rootnames = df['rootname']
@@ -1013,7 +1030,7 @@ class SourceCollector:
 
                             rms.append(np.sqrt(mse))
                         except np.linalg.LinAlgError:
-                            print("LINEAR ALGEBRA ERROR: SINGULAR MATRIX")
+                            logger.info("LINEAR ALGEBRA ERROR: SINGULAR MATRIX")
 
                             nuEff[model] = np.nansum(weights) - X[model].shape[1]
 
@@ -1029,7 +1046,7 @@ class SourceCollector:
                         chiSq[model] = stat.getChiSq(res, weights, np.ones_like(weights))
                         lnLL[model]  = stat.getLnLL(res, weights)
 
-                        ## print(X[model].shape, weights.shape, np.nansum(weights), resStdDev, np.sqrt(mse), mse, chiSq[model], np.nansum(res**2), np.nansum(weights), np.trace(H), nuEff[model], chiSq[model] / nuEff[model])
+                        ## logger.info(X[model].shape, weights.shape, np.nansum(weights), resStdDev, np.sqrt(mse), mse, chiSq[model], np.nansum(res**2), np.nansum(weights), np.trace(H), nuEff[model], chiSq[model] / nuEff[model])
 
                         lnPMD[model] = stat.getLnPMD(N_PARAMS[model], res, LOG_PM[model], weights=weights)
 
@@ -1045,7 +1062,7 @@ class SourceCollector:
                         elif (nSigma[model] > self.n_sigma_threshold[model]):
                             bestModel = model
 
-                        ## print(model, astro_solution, np.sqrt(np.nanmean(res**2)), lnLL[model], LR[model], pVal[model], nSigma[model], lnPMD[model])
+                        ## logger.info(model, astro_solution, np.sqrt(np.nanmean(res**2)), lnLL[model], LR[model], pVal[model], nSigma[model], lnPMD[model])
 
                         lnPSum = stat.addLnProb(lnPSum, lnPMD[model])
 
@@ -1072,8 +1089,8 @@ class SourceCollector:
                     bestChiSq    = chiSq[bestModel]
                     bestRedChiSq = chiSq[bestModel] / nuEff[bestModel]
 
-                    ## print("BEST_MODEL:", bestModel, nSigma[bestModel], pMD[bestModel], bestSolution)
-                    ## print(bestSolution.shape, bestCov.shape)
+                    ## logger.info("BEST_MODEL:", bestModel, nSigma[bestModel], pMD[bestModel], bestSolution)
+                    ## logger.info(bestSolution.shape, bestCov.shape)
 
                     tMin = df['time_tcb'].min()
                     tMax = df['time_tcb'].max()
@@ -1092,7 +1109,7 @@ class SourceCollector:
 
                 if ((((i+1) % nPrint) == 0) and (i > 0)):
                     elapsedTime = time.time() - startTimeAll
-                    print("DONE PROCESSING {0:d} SOURCES! ELAPSED TIME: {1:s}".format(i + 1, timetools.convertTime(elapsedTime)))
+                    logger.info("DONE PROCESSING {0:d} SOURCES! ELAPSED TIME: {1:s}".format(i + 1, timetools.convertTime(elapsedTime)))
 
                 '''
                 if (i > 500):
@@ -1109,9 +1126,9 @@ class SourceCollector:
 
             elapsedTime = time.time() - startTimeAll
 
-            print("ALL DONE! Elapsed time:", timetools.convertTime(elapsedTime))
+            logger.info("ALL DONE! Elapsed time:", timetools.convertTime(elapsedTime))
         else:
-            print("PROPER MOTION CATALOGUE EXISTS ALREADY!")
+            logger.info("PROPER MOTION CATALOGUE EXISTS ALREADY!")
 
         df_ppm = pd.read_csv(properMotionFilename)
 
@@ -1130,8 +1147,8 @@ class SourceCollector:
             if (not os.path.exists(propMotionFilenameGDR3)):
                 from astroquery.gaia import Gaia
 
-                print("RE-ORIENTING CELESTIAL FRAME USING GAIA DR3 STARS...")
-                print("QUERYING THE CATALOGUE...")
+                logger.info("RE-ORIENTING CELESTIAL FRAME USING GAIA DR3 STARS...")
+                logger.info("QUERYING THE CATALOGUE...")
                 Gaia.MAIN_GAIA_TABLE = "gaiadr3.gaia_source"
                 Gaia.ROW_LIMIT = -1
 
@@ -1141,7 +1158,7 @@ class SourceCollector:
 
                 g = g[gaia_selection]
 
-                print("FOUND {0:d} GAIA SOURCES!".format(len(g)))
+                logger.info("FOUND {0:d} GAIA SOURCES!".format(len(g)))
 
                 gdr3_id = np.array(['GDR3_{0:d}'.format(sourceID) for sourceID in g['source_id']], dtype=str)
 
@@ -1149,7 +1166,7 @@ class SourceCollector:
                                   pm_ra_cosdec=g['pmra'].value * u.mas / u.yr, pm_dec=g['pmdec'].value * u.mas / u.yr,
                                   obstime=Time(g['ref_epoch'].value, format='jyear', scale='tcb'))
 
-                print("GETTING THE SHIFT AND ROTATION MATRIX...")
+                logger.info("GETTING THE SHIFT AND ROTATION MATRIX...")
 
                 xi0_gdr3, eta0_gdr3 = coords.getNormalCoordinates(c_gdr3, coords.getNormalTriad(self.c0))
 
@@ -1174,7 +1191,7 @@ class SourceCollector:
                         if (not matchIndex in foundIndices):
                             if (bestModel < 3):
                                 '''
-                                print(index, sourceID, matchIndex, gdr3_id[matchIndex], df_ppm.iloc[index]['xi0'],
+                                logger.info(index, sourceID, matchIndex, gdr3_id[matchIndex], df_ppm.iloc[index]['xi0'],
                                       xi0_gdr3_pix[matchIndex], df_ppm.iloc[index]['eta0'], eta0_gdr3_pix[matchIndex])
                                 ''';
 
@@ -1205,7 +1222,7 @@ class SourceCollector:
 
                     nMatch = selection_gdr3[selection_gdr3].size
 
-                    print("Found {0:d} GDR3 matches!".format(nMatch))
+                    logger.info("Found {0:d} GDR3 matches!".format(nMatch))
 
                 hasGDR3_indices = np.array(hasGDR3_indices)
 
@@ -1223,7 +1240,7 @@ class SourceCollector:
 
                     self.reg.fit(X, y)
 
-                    print(self.reg.coef_)
+                    logger.info(self.reg.coef_)
 
                     new_coords = self.reg.predict(XAll)
                     new_pm = df_ppm['pm_xi'] * self.reg.coef_[1] + df_ppm['pm_eta'] * self.reg.coef_[2]
@@ -1244,7 +1261,7 @@ class SourceCollector:
                             df_new['y']    = new_coords
                             df_new['pm_y'] = new_pm
 
-                print("CELESTIAL FRAME ALREADY RE-ORIENTED USING GAIA DR3 STARS!")
+                logger.info("CELESTIAL FRAME ALREADY RE-ORIENTED USING GAIA DR3 STARS!")
 
         else:
             propMotionFilenameGDR3 = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}_noGDR3Corr.txt'.format(outDir,
@@ -1338,7 +1355,7 @@ class CrossMatcher:
 
     def crossMatch(self, hst1passFiles, imageFilenames, outDir='./'):
         for i, (hst1passFile, imageFilename) in enumerate(zip(hst1passFiles, imageFilenames)):
-            print(i, os.path.basename(hst1passFile))
+            logger.info(i, os.path.basename(hst1passFile))
 
             hduList = fits.open(imageFilename)
 
@@ -1411,7 +1428,7 @@ class CrossMatcher:
                 ## We remove sources cross-matched to the same RefCat sources.
                 hasRefCat[doubleSources] = False
 
-                print("MATCH: {0:d} out of {1:d} selected sources".format(hasRefCat[hasRefCat].size, hasRefCat.size))
+                logger.info("MATCH: {0:d} out of {1:d} selected sources".format(hasRefCat[hasRefCat].size, hasRefCat.size))
 
                 ## Replace the old values with default values
                 df_hst1pass['hasRefCat']   = False
@@ -1435,24 +1452,24 @@ class CrossMatcher:
                                           'xiRef', 'etaRef', 'resXi', 'resEta', 'alpha', 'delta', 'sourceID']).to_csv(
                     outFilename, index=False)
 
-                print("CSV table written to", outFilename)
+                logger.info("CSV table written to", outFilename)
 
         ## We now count the number of appearances for each reference star.
         hst1passFilesCSV = sorted(glob.glob("{0:s}/*_stand.csv".format(outDir)))
 
-        print("Found {0:d} crossmatched HST1PASS results files!".format(len(hst1passFilesCSV)))
+        logger.info("Found {0:d} crossmatched HST1PASS results files!".format(len(hst1passFilesCSV)))
 
         ## Initialize table
         nAppearances = np.zeros(len(self.refCat), dtype=int)
 
         for i, hst1passFilename in enumerate(hst1passFilesCSV):
-            print(i, hst1passFilename)
+            logger.info(i, hst1passFilename)
 
             df_hst1pass = pd.read_csv(hst1passFilename)
 
             nSources = len(df_hst1pass)
 
-            print("Read {0:d} detected sources".format(nSources))
+            logger.info("Read {0:d} detected sources".format(nSources))
 
             selection = df_hst1pass['refCatIndex'] >= 0
 
@@ -1460,26 +1477,26 @@ class CrossMatcher:
 
             nRefStars = len(refCatIndices)
 
-            print("Found {0:d} detected sources with reference star counterpart".format(nRefStars))
+            logger.info("Found {0:d} detected sources with reference star counterpart".format(nRefStars))
 
             nAppearances[refCatIndices] += 1
 
             gc.set_threshold(2, 1, 1)
-            ## print('Thresholds:', gc.get_threshold())
-            ## print('Counts:', gc.get_count())
+            ## logger.info('Thresholds:', gc.get_threshold())
+            ## logger.info('Counts:', gc.get_count())
 
             del df_hst1pass
             gc.collect()
-            ## print('Counts:', gc.get_count())
+            ## logger.info('Counts:', gc.get_count())
 
-        print("ALL DONE!")
+        logger.info("ALL DONE!")
 
         ## Now, for each hst1pass file, we provide an addendum column giving the fractional appearances
         ## of each reference star and its instrumental magnitude (according to the reference catalogue)
         ## We now count the number of appearances for each reference star.
         addendumFilenames = []
         for i, hst1passFilename in enumerate(hst1passFilesCSV):
-            print(i, hst1passFilename)
+            logger.info(i, hst1passFilename)
 
             baseName = os.path.basename(hst1passFilename).replace('.csv', '')
 
@@ -1490,13 +1507,13 @@ class CrossMatcher:
 
                 nSources = len(df_hst1pass)
 
-                print("Read {0:d} detected sources".format(nSources))
+                logger.info("Read {0:d} detected sources".format(nSources))
 
                 selection     = df_hst1pass['refCatIndex'] >= 0
                 refCatIndices = df_hst1pass[selection]['refCatIndex'].values
                 nRefStars     = refCatIndices.size
 
-                print("Found {0:d} detected sources with reference star counterpart".format(nRefStars))
+                logger.info("Found {0:d} detected sources with reference star counterpart".format(nRefStars))
 
                 df_hst1pass['nAppearances'] = np.nan
                 df_hst1pass['refCatMag']    = np.nan
@@ -1506,9 +1523,9 @@ class CrossMatcher:
 
                 df_hst1pass[['nAppearances', 'refCatMag']].to_csv(addendumFilename, index=False)
 
-                print("Addendum written to {0:s}".format(addendumFilename))
+                logger.info("Addendum written to {0:s}".format(addendumFilename))
 
             addendumFilenames.append(addendumFilename)
 
-        print("ALL DONE!")
+        logger.info("ALL DONE!")
         return hst1passFilesCSV, addendumFilenames
