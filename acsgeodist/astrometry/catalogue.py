@@ -497,13 +497,14 @@ class SourceCollector:
             logger.info("No duplicate found!")
 
         ## Update the obsdata
+        logger.info("Updating obsdata...")
         source_indices = deepcopy(source_indices_out)
         for i, this_source_indices in enumerate(source_indices):
             obsdata.iloc[this_source_indices] = obsdata_out[i].copy(deep=True)
 
+        logger.info("Flushing out...")
         obsdata_out = obsdata_out[0:0]
         source_indices_out = source_indices_out[0:0]
-
         del obsdata_out
         del source_indices_out
         gc.collect()
