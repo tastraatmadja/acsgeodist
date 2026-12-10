@@ -498,13 +498,16 @@ class SourceCollector:
 
         ## Update the obsdata
         logger.info("Updating obsdata...")
+        pos = np.concatenate([np.asarray(s, dtype=np.intp) for s in source_indices])
+        new_rows = pd.concat(obsdata_out, ignore_index=True)
+        obsdata.iloc[pos] = new_rows[obsdata.columns].to_numpy()
+        '''
         source_indices = deepcopy(source_indices_out)
         for i, this_source_indices in enumerate(source_indices):
             obsdata.iloc[this_source_indices] = obsdata_out[i].copy(deep=True)
+        ''';
 
         logger.info("Flushing out...")
-        obsdata_out = obsdata_out[0:0]
-        source_indices_out = source_indices_out[0:0]
         del obsdata_out
         del source_indices_out
         gc.collect()
