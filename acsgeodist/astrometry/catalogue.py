@@ -126,8 +126,8 @@ class SourceCollector:
             self.rewrite_obsdata = True
 
 
-    def collectIndividualSources(self, fit_summary_table_filenames, resids_filenames, pOrder=5, outdir='./',
-                                 verbose=False, write_tmp_obsdata=False, nCPUs=-1, test=False):
+    def collectIndividualSources(self, fit_summary_table_filenames, resids_filenames, outdir='./',
+                                 verbose=False, write_tmp_obsdata=False, nCPUs=-1):
         if not os.path.exists(outdir):
             os.makedirs(outdir)
 
@@ -421,8 +421,8 @@ class SourceCollector:
         obsdata_out = []
         source_indices_out = []
         ## context = mp.get_context("fork")
-        ## context = mp.get_context("forkserver")
-        context = mp.get_context("spawn")
+        context = mp.get_context("forkserver")
+        ## context = mp.get_context("spawn")
         with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                  initializer=self._init_worker,
                                  initargs=(obsdata, source_indices, pqr0, t0)) as executor:
