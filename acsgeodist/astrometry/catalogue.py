@@ -283,8 +283,8 @@ class SourceCollector:
 
                     n_write += 1
 
-                    logger.info("N_SOURCES (SO FAR): {0:d} {1:d}".format(len(cat), len(source_indices))+
-                          " N_MEASUREMENTS: {0:d}".format(len(obsdata))+
+                    logger.info("N_SOURCES (SO FAR): {0:d} {1:d},".format(len(cat), len(source_indices))+
+                          " N_MEASUREMENTS: {0:d},".format(len(obsdata))+
                           " Time range: {0:0.3f} yr".format(timeRange))
                     logger.info("Calculating proper motion while updating the reference catalog...")
                     cat, df_cat, obsdata, source_indices = self.generate_astrometric_catalog(obsdata, source_indices,

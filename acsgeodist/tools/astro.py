@@ -584,7 +584,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
         dict['usable'] = False
 
     dict['q_median'] = median_q
-    dict['mag_mean'] = -2.5 * flux_mean
+    dict['mag_mean'] = -2.5 * np.log10(flux_mean)
     dict['flux_mean'] = flux_mean
     dict['std_flux'] = std_flux
 
