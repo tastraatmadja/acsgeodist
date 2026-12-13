@@ -70,7 +70,7 @@ class SourceCollector:
     def __init__(self, wcsRef, q_min=None, q_max=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None,
                  max_sep=None, min_n_epoch=None, min_n_obs=None, min_time_range_astrometry=1.0,
                  min_time_range_write=10.0, rewrite_obsdata=True, max_n_model=2, update_weights=True,
-                 tRef=Time(2017.50, format='jyear', scale='tcb')):
+                 tRef=Time(2017.50, format='decimalyear', scale='tcb')):
         self.q_min = 1.e-6
         self.q_max = 0.5
         self.min_t_exp = 99.0
@@ -136,7 +136,7 @@ class SourceCollector:
         logger.info("NUMBER OF FILES: {0:d}".format(n_files))
 
         all_obsdata_filename = '{0:s}/individualObservations.h5'.format(outdir)
-        refcat_filename = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}.csv'.format(outdir, self.tRef.tcb.jyear)
+        refcat_filename = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}.csv'.format(outdir, self.tRef.tcb.decimalyear)
         obsdata_outdir = '{0:s}/obs_data'.format(outdir)
 
         if ((not os.path.exists(all_obsdata_filename)) or (not os.path.exists(refcat_filename))):
@@ -277,7 +277,7 @@ class SourceCollector:
                     ## return cat, obsdata, source_indices
 
                     if (i_file < (n_files -1)):
-                        this_tRef = Time(0.5 * (tStart + tEnd), format='jyear', scale='tcb')
+                        this_tRef = Time(0.5 * (tStart + tEnd), format='decimalyear', scale='tcb')
                     else:
                         this_tRef = deepcopy(self.tRef)
 
@@ -288,8 +288,6 @@ class SourceCollector:
                     logger.info("Calculating proper motion while updating the reference catalog...")
                     cat, df_cat, obsdata, source_indices = self.generate_astrometric_catalog(obsdata, source_indices,
                                                                                              self.pqr0, this_tRef,
-                                                                                             max_n_model=self.max_n_model,
-                                                                                             update_weights=self.update_weights,
                                                                                              nCPUs=nCPUs)
                     if write_tmp_obsdata:
                         refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_{1:0.1f}_tmp.csv'.format(outdir,
@@ -303,7 +301,7 @@ class SourceCollector:
                     logger.info(timeRange)
                     return cat, df_cat, source_indices, obsdata
                     ## return cat, d2d_pix, obsdata, df_cat
-                ''';
+                '''
 
             this_min_n_obs = np.argmin([self.min_n_obs, df_cat.n_obs.max()])
             logger.info("MINIMUM NUMBER OF EPOCHS: {0:d} {1:d} {2:d}".format(self.min_n_obs,
@@ -396,7 +394,8 @@ class SourceCollector:
         for this_source_indices in _source_indices[slice_input]:
             this_max_n_model = self.max_n_model
             df_in = _obsdata.iloc[this_source_indices].reset_index(drop=True)[['xi', 'eta', 'time_tcb', 'vafactor',
-                                                                               'z', 'q', 'weights', 'resXi', 'resEta']]
+                                                                               'z', 'W', 'q', 'weights',
+                                                                               'resXi', 'resEta']]
             df_cat, df_obs = astro.solveAstrometry(df_in, _pqr0, t0=_t0, max_n_model=-1, models=[self.max_n_model-1],
                                                    accept_max_model=True, min_dt=self.min_time_range_astrometry,
                                                    max_iter=100, update_weights=self.update_weights)
@@ -405,8 +404,7 @@ class SourceCollector:
             source_indices_out.append(this_source_indices)
         return df_cat_out, obsdata_out, source_indices_out
 
-    def generate_astrometric_catalog(self, obsdata, source_indices, pqr0, t0, max_n_model=3, update_weights=True,
-                                     nCPUs=-1):
+    def generate_astrometric_catalog(self, obsdata, source_indices, pqr0, t0, nCPUs=-1):
         if (nCPUs is None) or (nCPUs <= 0):
             nCPUs = mp.cpu_count()
 
@@ -569,16 +567,7 @@ class SourceCollector:
         return matches
 
 
-
-
-
-
-
-
-
-
-
-        '''
+'''
         timeBinFilename = '{0:s}/time_bins.csv'.format(outDir)
 
         df_fitResults = reader.readFitResults(fitSummaryTableFilenames, pOrder)
@@ -911,7 +900,6 @@ class SourceCollector:
         logger.info("ALL DONE! Elapsed time:", convertTime(elapsedTime))
 
         return obsdataFilenameAll, nObsDataFilename
-        ''';
 
     def calculateAstrometricSolutions(self, obsdataFilename, nObsDataFilename, refPix_x=None, refPix_y=None,
                                       maxNModel=2, nIter=20, minNEpoch=None, minNObs=None, minDT=None,
@@ -921,7 +909,7 @@ class SourceCollector:
         if (tRef is not None):
             self.tRef = deepcopy(tRef)
 
-        properMotionFilename = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}.csv'.format(outDir, self.tRef.tcb.jyear)
+        properMotionFilename = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}.csv'.format(outDir, self.tRef.tcb.decimalyear)
 
         if (not os.path.exists(properMotionFilename)):
             triu_indices = []
@@ -989,7 +977,7 @@ class SourceCollector:
 
                     xi  = (df['xi'] * df['vaFactor']).values
                     eta = (df['eta'] * df['vaFactor']).values
-                    t   = Time(df['time_tcb'].values, format='jyear', scale='tcb')
+                    t   = Time(df['time_tcb'].values, format='decimalyear', scale='tcb')
 
                     weights_init = np.repeat(df['weights'].values, 2)
 
@@ -1139,10 +1127,6 @@ class SourceCollector:
                     elapsedTime = time.time() - startTimeAll
                     logger.info("DONE PROCESSING {0:d} SOURCES! ELAPSED TIME: {1:s}".format(i + 1, timetools.convertTime(elapsedTime)))
 
-                '''
-                if (i > 500):
-                    break
-                ''' ;
 
             storeIn.close()
 
@@ -1169,7 +1153,7 @@ class SourceCollector:
         df_new['pm_y'] = df_ppm['pm_eta']
 
         propMotionFilenameGDR3 = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}_GDR3Corr.txt'.format(outDir,
-                                                                                          self.tRef.tcb.jyear)
+                                                                                          self.tRef.tcb.decimalyear)
 
         if reOrientFrame:
             if (not os.path.exists(propMotionFilenameGDR3)):
@@ -1192,7 +1176,7 @@ class SourceCollector:
 
                 c_gdr3 = SkyCoord(ra=g['ra'].value * u.deg, dec=g['dec'].value * u.deg,
                                   pm_ra_cosdec=g['pmra'].value * u.mas / u.yr, pm_dec=g['pmdec'].value * u.mas / u.yr,
-                                  obstime=Time(g['ref_epoch'].value, format='jyear', scale='tcb'))
+                                  obstime=Time(g['ref_epoch'].value, format='decimalyear', scale='tcb'))
 
                 logger.info("GETTING THE SHIFT AND ROTATION MATRIX...")
 
@@ -1218,10 +1202,8 @@ class SourceCollector:
 
                         if (not matchIndex in foundIndices):
                             if (bestModel < 3):
-                                '''
                                 logger.info(index, sourceID, matchIndex, gdr3_id[matchIndex], df_ppm.iloc[index]['xi0'],
                                       xi0_gdr3_pix[matchIndex], df_ppm.iloc[index]['eta0'], eta0_gdr3_pix[matchIndex])
-                                ''';
 
                                 df_ppm.at[index, 'xi0_gdr3']  = xi0_gdr3_pix[matchIndex]
                                 df_ppm.at[index, 'eta0_gdr3'] = eta0_gdr3_pix[matchIndex]
@@ -1293,7 +1275,7 @@ class SourceCollector:
 
         else:
             propMotionFilenameGDR3 = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}_noGDR3Corr.txt'.format(outDir,
-                                                                                                self.tRef.tcb.jyear)
+                                                                                                self.tRef.tcb.decimalyear)
         if (not os.path.exists(propMotionFilenameGDR3)):
             df_new.index += 1
 
@@ -1316,7 +1298,7 @@ class SourceCollector:
         pm_ra  = catalog.pm_ra_cosdec.value
         pm_dec = catalog.pm_dec.value
         pm     = np.sqrt(pm_ra ** 2 + pm_dec ** 2)
-        time   = catalog.obstime.tcb.jyear
+        time   = catalog.obstime.tcb.decimalyear
 
         if calculate_proper_motion:
             process1 = (nObs >= self.min_n_obs) & (dt >= self.min_t_range)
@@ -1328,9 +1310,9 @@ class SourceCollector:
             for index in indices1:
                 xi  = (obsdata[index]['xi'] * obsdata[index]['vaFactor']).values
                 eta = (obsdata[index]['eta'] * obsdata[index]['vaFactor']).values
-                t   = Time(obsdata[index]['time_tcb'].values, format='jyear', scale='tcb')
+                t   = Time(obsdata[index]['time_tcb'].values, format='decimalyear', scale='tcb')
 
-                thisTRef = Time(obsdata[index]['time_tcb'].median(), format='jyear', scale='tcb')
+                thisTRef = Time(obsdata[index]['time_tcb'].median(), format='decimalyear', scale='tcb')
 
                 X = astro.getAstrometricModels(t, thisTRef, maxNModel=2, pqr0=self.pqr0)[1]
                 y = np.zeros((X.shape[0], 1))
@@ -1348,7 +1330,7 @@ class SourceCollector:
                 alpha[index], delta[index]  = self.wcsRef.wcs_pix2world(astro_solution[0], astro_solution[1], 1)
                 pm_ra[index], pm_dec[index] = -astro_solution[2] * acsconstants.ACS_PLATESCALE.value, astro_solution[
                     3] * acsconstants.ACS_PLATESCALE.value
-                time[index] = thisTRef.tcb.jyear
+                time[index] = thisTRef.tcb.decimalyear
 
             for index in indices2:
                 alpha[index], delta[index], time[index] = self._getMedianMeasurements(obsdata[index])
@@ -1364,7 +1346,7 @@ class SourceCollector:
                 time[index] = np.nanmean(obsdata[index]['time_tcb'])
 
         return SkyCoord(ra=alpha * u.deg, dec=delta * u.deg, pm_ra_cosdec=pm_ra * u.mas / u.yr,
-                        pm_dec=pm_dec * u.mas / u.yr, obstime=Time(time, format='jyear', scale='tcb'), distance=1,
+                        pm_dec=pm_dec * u.mas / u.yr, obstime=Time(time, format='decimalyear', scale='tcb'), distance=1,
                         frame='icrs')
 
 class CrossMatcher:
@@ -1395,7 +1377,7 @@ class CrossMatcher:
                 tstring = hduList[0].header['DATE-OBS'] + 'T' + hduList[0].header['TIME-OBS']
                 t_acs   = Time(tstring, scale='utc', format='fits')
 
-                dt = t_acs.tcb.jyear - self.tRef0.tcb.jyear
+                dt = t_acs.tcb.decimalyear - self.tRef0.tcb.decimalyear
 
                 ## We use the observation time, in combination with the proper motions to move
                 ## the coordinates into the time
@@ -1557,3 +1539,4 @@ class CrossMatcher:
 
         logger.info("ALL DONE!")
         return hst1passFilesCSV, addendumFilenames
+'''
