@@ -421,8 +421,8 @@ class SourceCollector:
         obsdata_out = []
         source_indices_out = []
         ## context = mp.get_context("fork")
-        ## context = mp.get_context("spawn")
-        context = mp.get_context("forkserver")
+        ## context = mp.get_context("forkserver")
+        context = mp.get_context("spawn")
         with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                  initializer=self._init_worker,
                                  initargs=(obsdata, source_indices, pqr0, t0)) as executor:
