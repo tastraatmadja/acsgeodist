@@ -171,7 +171,7 @@ class SourceCollector:
 
                 df_coeffs = df_fit[df_fit['rootname'].str.contains(rootname) & (df_fit['chip'] == 2)]
 
-                tObs = Time(df_coeffs['time'].values[0], format='decimalyear', scale='tcb')
+                tObs = Time(df_coeffs['time_tcb'].values[0], format='decimalyear', scale='tcb')
                 tExp = df_coeffs['tExp'].values[0]
                 vaFactor = df_coeffs['vaFactor'].values[0]
                 nStars = df_coeffs['nStars1'].values[0]

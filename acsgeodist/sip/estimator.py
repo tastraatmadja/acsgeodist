@@ -809,9 +809,6 @@ class SIPEstimator:
                     ## We take the reference coordinate to be the CRVAL1,2 in the header and a create a SkyCoord object
                     c0Im = SkyCoord(ra=ra0Im * u.deg, dec=dec0Im * u.deg, frame='icrs')
 
-                    ## Now we take the normal triad pqr_0 of the reference coordinate
-                    pqr0Im = coords.getNormalTriad(c0Im)
-
                     selection0 = (hst1pass['k'] == k) & (hst1pass['q'] > 0) & (hst1pass['q'] <= self.qMax)
 
                     nStars0 = len(hst1pass['refCatIndex'][selection0].value)
@@ -829,9 +826,10 @@ class SIPEstimator:
                                                                      pqr0=self.pqr0)
 
                     ## The reference coordinates used for regression of the CD matrix is relative to the current
-                    ## CRVAL1, CRVAL2 coordinates.
-                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor  * u.arcsec).to(u.deg)
-                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
+                    ## CRVAL1, CRVAL2 coordinates. No VAFACTOR corrections because we want the CD matrix to transform
+                    ## coordinates into sky frame!
+                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values * u.arcsec).to(u.deg)
+                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg)
 
                     ## Store the reference coordinates back in pixel scale
                     hst1pass['xiRef'][selection] = xiRef.to_value(u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
@@ -2739,9 +2737,6 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             ## We take the reference coordinate to be the CRVAL1,2 in the header and a create a SkyCoord object
                             c0Im = SkyCoord(ra=ra0Im * u.deg, dec=dec0Im * u.deg, frame='icrs')
 
-                            ## Now we take the normal triad pqr_0 of the reference coordinate
-                            pqr0Im = coords.getNormalTriad(c0Im)
-
                             ## Select good quality stars
                             selection0 = (hst1pass['k'] == chip) & (hst1pass['q'] > 0) & (hst1pass['q'] <= self.qMax)
 
@@ -2752,9 +2747,6 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                             nStars1 = refStarIdx.size
 
-                            hst1pass['xiRef'][selection]  = self.refCat.iloc[refStarIdx]['xt'].values / vaFactor
-                            hst1pass['etaRef'][selection] = self.refCat.iloc[refStarIdx]['yt'].values / vaFactor
-
                             CDMatrix = np.full((2, 3), np.nan)
 
                             if (selection[selection].size > 10):
@@ -2764,10 +2756,11 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                 self.refCat = coords.getNormalCoordinatesInTable(self.refCat, 'xt', 'yt',
                                                                                  self.wcsRef, pqr0=self.pqr0)
 
-                                ## The reference coordinates used for regression of the CD matrix is relative to the
-                                ## current CRVAL1, CRVAL2 coordinates.
-                                xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor * u.arcsec).to(u.deg)
-                                etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
+                                ## The reference coordinates used for regression of the CD matrix is relative to
+                                ## the current CRVAL1, CRVAL2 coordinates. No VAFACTOR corrections because we want the
+                                ## CD matrix to transform coordinates into sky frame!
+                                xiRef = (self.refCat.iloc[refStarIdx]['xi'].values * u.arcsec).to(u.deg)
+                                etaRef = (self.refCat.iloc[refStarIdx]['eta'].values * u.arcsec).to(u.deg)
 
                                 ## Store the reference coordinates back in pixel scale
                                 hst1pass['xiRef'][selection] = xiRef.to_value(
