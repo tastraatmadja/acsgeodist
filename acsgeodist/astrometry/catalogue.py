@@ -274,7 +274,7 @@ class SourceCollector:
                 if ((timeRange > self.min_time_range_write) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
 
-                    return cat, obsdata, source_indices
+                    ## return cat, obsdata, source_indices
 
                     if (i_file < (n_files -1)):
                         this_tRef = Time(0.5 * (tStart + tEnd), format='jyear', scale='tcb')
@@ -325,19 +325,17 @@ class SourceCollector:
                     source_name = df_cat.loc[arg, 'source_name']
                     this_source_indices = source_indices[argsel]
 
-                    obsdata[this_source_indices]['source_idx']  = source_idx
+                    obsdata.loc[this_source_indices, 'source_idx'] = source_idx
 
-                    store.append(source_name, obsdata[this_source_indices], index=False,
-                                 append=True, format='table', complevel=None,
-                                 min_itemsize=64)
+                    store.append(source_name, obsdata.loc[this_source_indices].reset_index(drop=True), index=False,
+                                 append=True, format='table', complevel=None, min_itemsize=64)
 
                     if self.rewrite_obsdata:
-                        for epoch_id, group in obsdata[arg].groupby('epoch_id'):
+                        for epoch_id, group in obsdata.loc[this_source_indices].groupby('epoch_id'):
                             obsdata_by_file[epoch_id].append(group)
 
-                    ## Drop the whole rows once they're flushed to save memory, but keep the dataframe header so later
-                    ## we can load them with new rows
-                    obsdata[arg] = obsdata[arg][0:0]
+                    ## Drop the whole rows once they're flushed to save memory
+                    obsdata.loc[this_source_indices] = obsdata.loc[this_source_indices][0:0]
 
             gc.collect()
 
@@ -357,14 +355,14 @@ class SourceCollector:
 
                 obsdata_filenames = []
                 for i_file, resids_filename in enumerate(resids_filenames):
-                        base_name = file_dict[i_file]
+                    base_name = file_dict[i_file]
 
-                        obsdata_filename = '{0:s}/{1:s}_resids.csv'.format(obsdata_outdir, base_name)
+                    obsdata_filename = '{0:s}/{1:s}_resids.csv'.format(obsdata_outdir, base_name)
 
-                        if (len(obsdata_by_file[i_file]) > 0):
-                            pd.concat(obsdata_by_file[i_file], ignore_index=True).to_csv(obsdata_filename,
-                                                                                         index=False)
-                            obsdata_filenames.append(obsdata_filename)
+                    if (len(obsdata_by_file[i_file]) > 0):
+                        pd.concat(obsdata_by_file[i_file], ignore_index=True).to_csv(obsdata_filename,
+                                                                                     index=False)
+                        obsdata_filenames.append(obsdata_filename)
 
                 logger.info("Finished writing redistributed observation data into files! Elapsed time: {:s}".format(
                     timetools.convertTime(time.time() - start_time_rewrite)))
