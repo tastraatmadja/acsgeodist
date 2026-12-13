@@ -284,11 +284,16 @@ class SourceCollector:
                     n_write += 1
 
                     logger.info("N_SOURCES (SO FAR): {0:d} {1:d}".format(len(cat), len(source_indices))+
+                          " N_MEASUREMENTS: {0:d}".format(len(obsdata))+
                           " Time range: {0:0.3f} yr".format(timeRange))
                     logger.info("Calculating proper motion while updating the reference catalog...")
                     cat, df_cat, obsdata, source_indices = self.generate_astrometric_catalog(obsdata, source_indices,
                                                                                              self.pqr0, this_tRef,
                                                                                              nCPUs=nCPUs)
+                    logger.info("Catalog size: {0:d} {1:d} {2:d} {3:d}".format(len(cat),
+                                                                               len(df_cat),
+                                                                               len(source_indices),
+                                                                               len(obsdata)))
                     if write_tmp_obsdata:
                         refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_{1:0.1f}_tmp.csv'.format(outdir,
                                                                                               this_tRef.tcb.decimalyear)
@@ -481,21 +486,15 @@ class SourceCollector:
             source_indices_out = [this_source_indices for i, this_source_indices in enumerate(source_indices_out)
                                   if i not in remove_list]
 
-            mask = np.ones(len(df_refcat), dtype=bool)
-            mask[list(remove_list)] = False  # remove_list holds positional indices
-            df_refcat = df_refcat[mask].reset_index(drop=True)
+            accept = np.ones(len(df_refcat), dtype=bool)
+            accept[list(remove_list)] = False  # remove_list holds positional indices
+            df_refcat = df_refcat[accept].reset_index(drop=True)
 
             logger.info("New entry size: {0:d} {1:d} {2:d}".format(len(df_refcat),
                                                                    len(source_indices_out),
                                                                    len(obsdata_out)))
 
-            logger.info("Updating obsdata...")
-            pos = np.concatenate([np.asarray(s, dtype=np.intp) for s in source_indices_out])
-            obsdata_out = pd.concat(obsdata_out, ignore_index=True)
-            for col in obsdata_out.columns:
-                obsdata.iloc[pos, obsdata.columns.get_loc(col)] = obsdata_out[col].to_numpy()
-
-            logger.info("Getting astrometric solution for the merged sources...")
+            logger.info("Getting astrometric solution for {0:d} merged sources...".format(len(source_indices_to_be_merged)))
             ## Run the loop again to calculate the astrometric solution on the merged source indices
             n_merged = len(source_indices_to_be_merged)
             delta = int(np.ceil(n_merged / nSplit))
@@ -505,8 +504,6 @@ class SourceCollector:
             ## print("RSS (GB):", psutil.Process().memory_info().rss / 1e9)
 
             df_refcat_to_add = []
-            obsdata_out = []
-            source_indices_out = []
             with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                      initializer=self._init_worker,
                                      initargs=(obsdata, source_indices_to_be_merged, pqr0, t0)) as executor:
@@ -519,19 +516,17 @@ class SourceCollector:
             ## Merge the duplicate reference catalogue into a single catalog
             df_refcat = pd.concat([df_refcat, pd.concat(df_refcat_to_add, ignore_index=True)], ignore_index=True)
 
-            logger.info("Updating obsdata...")
-            pos = np.concatenate([np.asarray(s, dtype=np.intp) for s in source_indices_out])
-            obsdata_out = pd.concat(obsdata_out, ignore_index=True)
-            for col in obsdata_out.columns:
-                obsdata.iloc[pos, obsdata.columns.get_loc(col)] = obsdata_out[col].to_numpy()
-
             logger.info("New size of entries: {0:d} {1:d}".format(len(source_indices_out), len(df_refcat)))
         else:
             logger.info("No duplicate found!")
 
+        pos = np.concatenate([np.asarray(s, dtype=np.intp) for s in source_indices_out])
+        obsdata_out = pd.concat(obsdata_out, ignore_index=True)
+        for col in obsdata_out.columns:
+            obsdata.iloc[pos, obsdata.columns.get_loc(col)] = obsdata_out[col].to_numpy()
+
         logger.info("Flushing out...")
         del obsdata_out
-        del source_indices_out
         gc.collect()
 
         ## Add more reason for a star to be unusable due to its high RMS
@@ -546,7 +541,7 @@ class SourceCollector:
                         pm_ra_cosdec=df_refcat[astro.PARAM_NAMES[2]].values * (u.mas / u.yr),
                         pm_dec=df_refcat[astro.PARAM_NAMES[3]].values * (u.mas / u.yr),
                         obstime=Time(df_refcat['ref_epoch'].values, format='decimalyear', scale='tcb'),
-                        distance=1.0e+9 * u.pc, frame='icrs'), df_refcat, obsdata, source_indices
+                        distance=1.0e+9 * u.pc, frame='icrs'), df_refcat, obsdata, source_indices_out
 
     def _match_and_remove_duplicates(self, idx, d2d_pix):
         ## Select matching sources
