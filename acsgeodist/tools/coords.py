@@ -54,20 +54,25 @@ def getNormalCoordinates(c, pqr0):
 
     return xi, eta
 
-def getNormalCoordinatesInTable(tab, x, y, w, pqr0, selection=None):
+def getNormalCoordinatesInTable(tab, x, y, w, pqr0=None, selection=None):
     if selection is None:
         selection = np.full(len(tab), True, dtype=bool)
 
-    tab['alpha'] = np.nan
-    tab['delta'] = np.nan
+    tab['ra'] = np.nan
+    tab['dec'] = np.nan
     tab['xi'] = np.nan
     tab['eta'] = np.nan
 
-    tab.loc[selection, 'alpha'], tab.loc[selection, 'delta'] = w.wcs_pix2world(tab.loc[selection, x].values,
-                                                                                 tab.loc[selection, y].values, 1)
+    tab.loc[selection, 'ra'], tab.loc[selection, 'dec'] = w.wcs_pix2world(tab.loc[selection, x].values,
+                                                                          tab.loc[selection, y].values, 1)
+
+    if pqr0 is None:
+        c0 = SkyCoord(ra=w.wcs.crval[0] * u.deg,
+                      dec=w.wcs.crval[1] * u.deg, frame='icrs')
+        pqr0 = getNormalTriad(c0)
 
     xi, eta = getNormalCoordinates(
-        SkyCoord(ra=tab.loc[selection, 'alpha'].values * u.deg, dec=tab.loc[selection, 'delta'].values * u.deg,
+        SkyCoord(ra=tab.loc[selection, 'ra'].values * u.deg, dec=tab.loc[selection, 'dec'].values * u.deg,
                  frame='icrs'), pqr0)
 
     tab.loc[selection, 'xi']  = xi.to_value(u.arcsec)
@@ -136,7 +141,6 @@ def calculateFootprintAndIfPointsAreInside(wcsIn, wcsOut, points=None, undistort
         in_footprint = None
 
     return np.vstack([corners_out, corners_out[0]]), in_footprint
-
 
 def getV2V3FromHeader(x, y, header, hduList, corrected=False):
     ## Use the WCS to correct the pixel coordinates for distortion

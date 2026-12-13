@@ -21,6 +21,12 @@ from sklearn.linear_model import LinearRegression
 import warnings
 from erfa import ErfaWarning
 
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+
+import threading, psutil
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -144,6 +150,7 @@ class SourceCollector:
             nFilesTotal = 0
             nRowsTotal = 0
             tMin, tMax = +np.inf, -np.inf
+            tStart, tEnd = +np.inf, -np.inf
             timeRange = 0.0
 
             logger.info("Collecting sources...")
@@ -164,7 +171,7 @@ class SourceCollector:
 
                 df_coeffs = df_fit[df_fit['rootname'].str.contains(rootname) & (df_fit['chip'] == 2)]
 
-                tObs = Time(df_coeffs['time'].values[0], format='decimalyear', scale='ut1')
+                tObs = Time(df_coeffs['time'].values[0], format='decimalyear', scale='tcb')
                 tExp = df_coeffs['tExp'].values[0]
                 vaFactor = df_coeffs['vaFactor'].values[0]
                 nStars = df_coeffs['nStars1'].values[0]
@@ -223,6 +230,10 @@ class SourceCollector:
                         tMin = time_tcb
                     if (time_tcb > tMax):
                         tMax = time_tcb
+                    if (time_tcb < tStart):
+                        tStart = time_tcb
+                    if (time_tcb > tEnd):
+                        tEnd = time_tcb
 
                     timeRange = tMax - tMin
 
@@ -262,19 +273,27 @@ class SourceCollector:
 
                 if ((timeRange > self.min_time_range_write) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
+
+                    return cat, obsdata, source_indices
+
+                    if (i_file < (n_files -1)):
+                        this_tRef = Time(0.5 * (tStart + tEnd), format='jyear', scale='tcb')
+                    else:
+                        this_tRef = deepcopy(self.tRef)
+
                     n_write += 1
 
                     logger.info("N_SOURCES (SO FAR): {0:d} {1:d}".format(len(cat), len(source_indices))+
                           " Time range: {0:0.3f} yr".format(timeRange))
                     logger.info("Calculating proper motion while updating the reference catalog...")
                     cat, df_cat, obsdata, source_indices = self.generate_astrometric_catalog(obsdata, source_indices,
-                                                                                             self.pqr0, self.tRef,
+                                                                                             self.pqr0, this_tRef,
                                                                                              max_n_model=self.max_n_model,
                                                                                              update_weights=self.update_weights,
                                                                                              nCPUs=nCPUs)
                     if write_tmp_obsdata:
                         refcat_filename_tmp = '{0:s}/PPMPLXCatalogue_{1:0.1f}_tmp.csv'.format(outdir,
-                                                                                              self.tRef.tcb.decimalyear)
+                                                                                              this_tRef.tcb.decimalyear)
                         df_cat.to_csv(refcat_filename_tmp, index=False)
 
                     ## return cat, df_cat, obsdata, source_indices
@@ -289,7 +308,7 @@ class SourceCollector:
             this_min_n_obs = np.argmin([self.min_n_obs, df_cat.n_obs.max()])
             logger.info("MINIMUM NUMBER OF EPOCHS: {0:d} {1:d} {2:d}".format(self.min_n_obs,
                                                                              this_min_n_obs,
-                                                                             df_cat['n_epochs'].max()))
+                                                                             df_cat['n_obs'].max()))
 
             selection = (df_cat['n_obs'] >= this_min_n_obs) & (df_cat['dt'] > self.min_time_range_astrometry)
 
@@ -304,11 +323,11 @@ class SourceCollector:
                 store.append("pqr0", pd.DataFrame(self.pqr0), index=False, append=True, complevel=None)
                 for source_idx, arg in enumerate(argsel):
                     source_name = df_cat.loc[arg, 'source_name']
+                    this_source_indices = source_indices[argsel]
 
-                    obsdata[arg]['source_idx']  = source_idx
-                    obsdata[arg]['vafactor'] = obsdata[arg]['vafactor'].map('{:0.16f}'.format)
+                    obsdata[this_source_indices]['source_idx']  = source_idx
 
-                    store.append(source_name, obsdata[arg], index=False,
+                    store.append(source_name, obsdata[this_source_indices], index=False,
                                  append=True, format='table', complevel=None,
                                  min_itemsize=64)
 
@@ -378,8 +397,9 @@ class SourceCollector:
         source_indices_out = []
         for this_source_indices in _source_indices[slice_input]:
             this_max_n_model = self.max_n_model
-            df_cat, df_obs = astro.solveAstrometry(_obsdata.iloc[this_source_indices].reset_index(drop=True),
-                                                   _pqr0, t0=_t0, max_n_model=-1, models=[self.max_n_model-1],
+            df_in = _obsdata.iloc[this_source_indices].reset_index(drop=True)[['xi', 'eta', 'time_tcb', 'vafactor',
+                                                                               'z', 'q', 'weights', 'resXi', 'resEta']]
+            df_cat, df_obs = astro.solveAstrometry(df_in, _pqr0, t0=_t0, max_n_model=-1, models=[self.max_n_model-1],
                                                    accept_max_model=True, min_dt=self.min_time_range_astrometry,
                                                    max_iter=100, update_weights=self.update_weights)
             df_cat_out.append(df_cat)
@@ -404,7 +424,9 @@ class SourceCollector:
         df_refcat = []
         obsdata_out = []
         source_indices_out = []
-        context = mp.get_context("fork")
+        ## context = mp.get_context("fork")
+        ## context = mp.get_context("spawn")
+        context = mp.get_context("forkserver")
         with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                  initializer=self._init_worker,
                                  initargs=(obsdata, source_indices, pqr0, t0)) as executor:
@@ -417,6 +439,8 @@ class SourceCollector:
         df_refcat = pd.concat(df_refcat, ignore_index=True)
 
         logger.info("Entry size: {0:d} {1:d}".format(len(df_refcat), len(source_indices_out)))
+
+        gc.collect()
 
         ## This part identifies duplicate sources and merge the obsdata. We do this by
         ## Finding neighbors within 5 pixels from each other, merge the obsdata of these
@@ -456,15 +480,11 @@ class SourceCollector:
                     remove_list.update(neighbor_indices)
 
             ## Rebuild the obsdata, epoch measurements, and reference catalog, removing duplicate entries
-            ## logger.info("Rebuilding observation data, source indices list, and reference catalogue...")
-            logger.info("Rebuilding observation data...")
             obsdata_out = [this_obsdata for i, this_obsdata in enumerate(obsdata_out) if i not in remove_list]
 
-            logger.info("Rebuilding the source indices list...")
             source_indices_out = [this_source_indices for i, this_source_indices in enumerate(source_indices_out)
                                   if i not in remove_list]
 
-            logger.info("Rebuilding the reference catalogue...")
             mask = np.ones(len(df_refcat), dtype=bool)
             mask[list(remove_list)] = False  # remove_list holds positional indices
             df_refcat = df_refcat[mask].reset_index(drop=True)
@@ -473,13 +493,24 @@ class SourceCollector:
                                                                    len(source_indices_out),
                                                                    len(obsdata_out)))
 
+            logger.info("Updating obsdata...")
+            pos = np.concatenate([np.asarray(s, dtype=np.intp) for s in source_indices_out])
+            obsdata_out = pd.concat(obsdata_out, ignore_index=True)
+            for col in obsdata_out.columns:
+                obsdata.iloc[pos, obsdata.columns.get_loc(col)] = obsdata_out[col].to_numpy()
+
             logger.info("Getting astrometric solution for the merged sources...")
             ## Run the loop again to calculate the astrometric solution on the merged source indices
             n_merged = len(source_indices_to_be_merged)
             delta = int(np.ceil(n_merged / nSplit))
             tasks = [slice(i * delta, min((i + 1) * delta, n_merged), 1) for i in range(nSplit)]
 
+            ## print("threads:", threading.active_count(), [t.name for t in threading.enumerate()])
+            ## print("RSS (GB):", psutil.Process().memory_info().rss / 1e9)
+
             df_refcat_to_add = []
+            obsdata_out = []
+            source_indices_out = []
             with ProcessPoolExecutor(max_workers=nCPUs, mp_context=context,
                                      initializer=self._init_worker,
                                      initargs=(obsdata, source_indices_to_be_merged, pqr0, t0)) as executor:
@@ -492,20 +523,15 @@ class SourceCollector:
             ## Merge the duplicate reference catalogue into a single catalog
             df_refcat = pd.concat([df_refcat, pd.concat(df_refcat_to_add, ignore_index=True)], ignore_index=True)
 
+            logger.info("Updating obsdata...")
+            pos = np.concatenate([np.asarray(s, dtype=np.intp) for s in source_indices_out])
+            obsdata_out = pd.concat(obsdata_out, ignore_index=True)
+            for col in obsdata_out.columns:
+                obsdata.iloc[pos, obsdata.columns.get_loc(col)] = obsdata_out[col].to_numpy()
+
             logger.info("New size of entries: {0:d} {1:d}".format(len(source_indices_out), len(df_refcat)))
         else:
             logger.info("No duplicate found!")
-
-        ## Update the obsdata
-        logger.info("Updating obsdata...")
-        pos = np.concatenate([np.asarray(s, dtype=np.intp) for s in source_indices])
-        new_rows = pd.concat(obsdata_out, ignore_index=True)
-        obsdata.iloc[pos] = new_rows[obsdata.columns].to_numpy()
-        '''
-        source_indices = deepcopy(source_indices_out)
-        for i, this_source_indices in enumerate(source_indices):
-            obsdata.iloc[this_source_indices] = obsdata_out[i].copy(deep=True)
-        ''';
 
         logger.info("Flushing out...")
         del obsdata_out

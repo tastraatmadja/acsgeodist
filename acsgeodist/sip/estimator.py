@@ -824,56 +824,53 @@ class SIPEstimator:
                     XCorr = hst1pass['xCorr'][selection].value
                     YCorr = hst1pass['yCorr'][selection].value
 
-                    for iteration3 in range(N_ITER_CD):
-                        ## Calculate the normal coordinates relative to the pqr triad centered on the current CRVAL1,2
-                        self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef, pqr0Im)
+                    ## Calculate the normal coordinates relative to the pqr triad centered on the current CRVAL1,2
+                    self.refCat = coords.getNormalCoordinatesInTable(self.refCat, 'xt', 'yt', self.wcsRef,
+                                                                     pqr0=self.pqr0)
 
-                        ## The reference coordinates used for regression of the CD matrix is relative to the current
-                        ## CRVAL1, CRVAL2 coordinates.
-                        xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor  * u.arcsec).to(u.deg)
-                        etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
+                    ## The reference coordinates used for regression of the CD matrix is relative to the current
+                    ## CRVAL1, CRVAL2 coordinates.
+                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor  * u.arcsec).to(u.deg)
+                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
 
-                        ## Store the reference coordinates back in pixel scale
-                        hst1pass['xiRef'][selection] = xiRef.to_value(u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
-                            u.arcsec / u.pix)
-                        hst1pass['etaRef'][selection] = etaRef.to_value(u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
-                            u.arcsec / u.pix)
+                    ## Store the reference coordinates back in pixel scale
+                    hst1pass['xiRef'][selection] = xiRef.to_value(u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
+                        u.arcsec / u.pix)
+                    hst1pass['etaRef'][selection] = etaRef.to_value(u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
+                        u.arcsec / u.pix)
 
-                        ## Calculate the CD Matrix that transform the corrected coordinates
-                        ## XCorr, YCorr into normal coordinates Xi, Eta
-                        CDMatrix = self._getCDMatrix(XCorr, YCorr, xiRef.value, etaRef.value,
-                                               weights=hst1pass['weights'][selection].value)
+                    ## Calculate the CD Matrix that transform the corrected coordinates
+                    ## XCorr, YCorr into normal coordinates Xi, Eta
+                    CDMatrix = astro.getCDMatrix(XCorr, YCorr, xiRef.value, etaRef.value,
+                                                 weights=hst1pass['weights'][selection].value)
 
-                        ## Replace the CRVAL1, CRVAL2 coordinates using the constants of the CD Matrix
-                        c0Im = coords.getCelestialCoordinatesFromNormalCoordinates(CDMatrix[0, 0] * u.deg,
-                                                                                   CDMatrix[1, 0] * u.deg, c0Im,
-                                                                                   frame='icrs')
+                    ## Replace the CRVAL1, CRVAL2 coordinates using the constants of the CD Matrix
+                    c0Im = coords.getCelestialCoordinatesFromNormalCoordinates(CDMatrix[0, 0] * u.deg,
+                                                                               CDMatrix[1, 0] * u.deg, c0Im,
+                                                                               frame='icrs')
 
-                        ## Replace the triad pqr_0 using the new value of CRVAL1, CRVAL2
-                        pqr0Im = coords.getNormalTriad(c0Im)
+                    ## Apply the CD Matrix to all sources in the chip, in order to obtain the new normal coordinates
+                    selectionChip = hst1pass['k'] == k
 
-                        ## Apply the CD Matrix to all sources in the chip, in order to obtain the new normal coordinates
-                        selectionChip = hst1pass['k'] == k
+                    H, _ = sip.buildModel(hst1pass['xCorr'][selectionChip].value,
+                                          hst1pass['yCorr'][selectionChip].value,
+                                          1)
 
-                        H, _ = sip.buildModel(hst1pass['xCorr'][selectionChip].value,
-                                              hst1pass['yCorr'][selectionChip].value,
-                                              1)
+                    ## Calculate the normal coordinates Xi, Eta and assign them to the table
+                    hst1pass['xi'][selectionChip] = (
+                                ((H @ CDMatrix[0]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
+                    hst1pass['eta'][selectionChip] = (
+                                ((H @ CDMatrix[1]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
 
-                        ## Calculate the normal coordinates Xi, Eta and assign them to the table
-                        hst1pass['xi'][selectionChip] = (
-                                    ((H @ CDMatrix[0]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
-                        hst1pass['eta'][selectionChip] = (
-                                    ((H @ CDMatrix[1]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
+                    ## Calculate the residuals
+                    hst1pass['resXi'][selection] = (
+                                hst1pass['xi'][selection].value - hst1pass['xiRef'][selection].value)
+                    hst1pass['resEta'][selection] = (
+                                hst1pass['eta'][selection].value - hst1pass['etaRef'][selection].value)
 
-                        ## Calculate the residuals
-                        hst1pass['resXi'][selection] = (
-                                    hst1pass['xi'][selection].value - hst1pass['xiRef'][selection].value)
-                        hst1pass['resEta'][selection] = (
-                                    hst1pass['eta'][selection].value - hst1pass['etaRef'][selection].value)
-
-                        print("CD_ITERATION:", (iteration3 + 1))
-                        print(CDMatrix)
-                        print(hst1pass['resXi', 'resEta'][selection].to_pandas().describe())
+                    print("CD_MATRIX:")
+                    print(CDMatrix)
+                    print(hst1pass['resXi', 'resEta'][selection].to_pandas().describe())
 
                     ## Build the transformation model for the corners
                     HCorners, _ = sip.buildModel(xiCorners, etaCorners, 1)
@@ -885,30 +882,7 @@ class SIPEstimator:
 
                     ra0Im, dec0Im = c0Im.ra.value, c0Im.dec.value
 
-                    xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([ra0Im]), np.array([dec0Im]), 1)
-
-                    xi0  = float(self.wcsRef.to_header()['CRPIX1']) - xi0[0]
-                    eta0 = eta0[0] - float(self.wcsRef.to_header()['CRPIX2'])
-
-                    selection = (hst1pass['k'] == k)
-
-                    hst1pass['xi'][selection]  = hst1pass['xi'][selection]  + xi0
-                    hst1pass['eta'][selection] = hst1pass['eta'][selection] + eta0
-
-                    hst1pass['xiRef'][selection]  = hst1pass['xiRef'][selection] + xi0
-                    hst1pass['etaRef'][selection] = hst1pass['etaRef'][selection] + eta0
-
-                    ## Re-center the corners
-                    thisCorner[0] += xi0
-                    thisCorner[1] += eta0
-
                     corners.append(thisCorner)
-
-                    ## Calculate the residuals
-                    hst1pass['resXi'][selection] = (
-                            hst1pass['xi'][selection].value - hst1pass['xiRef'][selection].value)
-                    hst1pass['resEta'][selection] = (
-                            hst1pass['eta'][selection].value - hst1pass['etaRef'][selection].value)
 
                     ## Calculate the residuals in the sky plane
                     rmsXi  = np.nan
@@ -1053,7 +1027,8 @@ class SIPEstimator:
 
                 ## Calculate the normal coordinates of ALL the reference stars. We calculate the normal coordinates
                 ## relative to the normal triad of the reference catalogue's central point...
-                self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef, self.pqr0)
+                self.refCat = coords.getNormalCoordinatesInTable(self.refCat, 'xt', 'yt', self.wcsRef,
+                                                                 pqr0=self.pqr0)
 
                 ## ...then we extract the values and convert them to pixels
                 xiRef  = (self.refCat['xi'].values  * u.arcsec) / acsconstants.ACS_PLATESCALE.to(u.arcsec / u.pix)
@@ -1238,7 +1213,7 @@ class SIPEstimator:
         posTarg1 = float(hduList[0].header['POSTARG1'])
         posTarg2 = float(hduList[0].header['POSTARG2'])
 
-        dt = t_acs.tcb.jyear - self.tRef0.tcb.jyear
+        dt = t_acs.tcb.decimalyear - self.tRef0.tcb.decimalyear
 
         ## We use the observation time, in combination with the proper motions to move
         ## the coordinates into the time
@@ -1589,7 +1564,7 @@ class SIPEstimator:
         self.data['rootname'].append(rootname)
         self.data['filter'].append(filterName)
         self.data['chip'].append(chip)
-        self.data['time'].append(tObs)
+        self.data['time_tcb'].append(tObs)
         self.data['pa_v3'].append(pa_v3)
         self.data['orientat'].append(orientat)
         self.data['vaFactor'].append(vaFactor)
@@ -2660,7 +2635,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                         if ('clear' in filterName.lower()):
                             filterName = hduList[0].header['FILTER2']
 
-                        dt = t_acs.tcb.jyear - self.tRef0.tcb.jyear
+                        dt = t_acs.tcb.decimalyear - self.tRef0.tcb.decimalyear
 
                         tExp = float(hduList[0].header['EXPTIME'])
 
@@ -2883,75 +2858,70 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                 XCorr = hst1pass['xCorr'][selection].value
                                 YCorr = hst1pass['yCorr'][selection].value
 
-                                for iteration3 in range(N_ITER_CD):
-                                    self.refCat = self._getNormalCoordinates(self.refCat, 'xt', 'yt', self.wcsRef,
-                                                                             pqr0Im)
+                                self.refCat = coords.getNormalCoordinatesInTable(self.refCat, 'xt', 'yt',
+                                                                                 self.wcsRef, pqr0=self.pqr0)
 
-                                    ## The reference coordinates used for regression of the CD matrix is relative to the current
-                                    ## CRVAL1, CRVAL2 coordinates.
-                                    xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor * u.arcsec).to(u.deg)
-                                    etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
+                                ## The reference coordinates used for regression of the CD matrix is relative to the
+                                ## current CRVAL1, CRVAL2 coordinates.
+                                xiRef  = (self.refCat.iloc[refStarIdx]['xi'].values / vaFactor * u.arcsec).to(u.deg)
+                                etaRef = (self.refCat.iloc[refStarIdx]['eta'].values / vaFactor * u.arcsec).to(u.deg)
 
-                                    ## Store the reference coordinates back in pixel scale
-                                    hst1pass['xiRef'][selection] = xiRef.to_value(
-                                        u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
-                                        u.arcsec / u.pix)
-                                    hst1pass['etaRef'][selection] = etaRef.to_value(
-                                        u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
-                                        u.arcsec / u.pix)
+                                ## Store the reference coordinates back in pixel scale
+                                hst1pass['xiRef'][selection] = xiRef.to_value(
+                                    u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
+                                    u.arcsec / u.pix)
+                                hst1pass['etaRef'][selection] = etaRef.to_value(
+                                    u.arcsec) / acsconstants.ACS_PLATESCALE.to_value(
+                                    u.arcsec / u.pix)
 
-                                    ## Calculate the CD Matrix that transform the corrected coordinates
-                                    ## XCorr, YCorr into normal coordinates Xi, Eta
-                                    CDMatrix = self._getCDMatrix(XCorr, YCorr, xiRef.value, etaRef.value,
-                                                                 weights=hst1pass['weights'][selection].value)
+                                ## Calculate the CD Matrix that transform the corrected coordinates
+                                ## XCorr, YCorr into normal coordinates Xi, Eta
+                                CDMatrix = astro.getCDMatrix(XCorr, YCorr, xiRef.value, etaRef.value,
+                                                             weights=hst1pass['weights'][selection].value)
 
-                                    ## Replace the CRVAL1, CRVAL2 coordinates using the constants of the CD Matrix
-                                    c0Im = coords.getCelestialCoordinatesFromNormalCoordinates(CDMatrix[0, 0] * u.deg,
-                                                                                               CDMatrix[1, 0] * u.deg,
-                                                                                               c0Im,
-                                                                                               frame='icrs')
+                                ## Replace the CRVAL1, CRVAL2 coordinates using the constants of the CD Matrix
+                                c0Im = coords.getCelestialCoordinatesFromNormalCoordinates(CDMatrix[0, 0] * u.deg,
+                                                                                           CDMatrix[1, 0] * u.deg,
+                                                                                           self.c0, frame='icrs')
 
-                                    ## Replace the triad pqr0 using the new value of CRVAL1, CRVAL2
-                                    pqr0Im = coords.getNormalTriad(c0Im)
+                                ## Apply the CD Matrix to all sources in the chip, in order to obtain the new normal coordinates
+                                selectionChip = hst1pass['k'] == chip
 
-                                    ## Apply the CD Matrix to all sources in the chip, in order to obtain the new normal coordinates
-                                    selectionChip = hst1pass['k'] == chip
+                                H, _ = sip.buildModel(hst1pass['xCorr'][selectionChip].value,
+                                                      hst1pass['yCorr'][selectionChip].value,
+                                                      1)
 
-                                    H, _ = sip.buildModel(hst1pass['xCorr'][selectionChip].value,
-                                                          hst1pass['yCorr'][selectionChip].value,
-                                                          1)
+                                ## Calculate the normal coordinates Xi, Eta and assign them to the table
+                                hst1pass['xi'][selectionChip] = (
+                                        ((H @ CDMatrix[0]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
+                                hst1pass['eta'][selectionChip] = (
+                                        ((H @ CDMatrix[1]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
 
-                                    ## Calculate the normal coordinates Xi, Eta and assign them to the table
-                                    hst1pass['xi'][selectionChip] = (
-                                            ((H @ CDMatrix[0]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
-                                    hst1pass['eta'][selectionChip] = (
-                                            ((H @ CDMatrix[1]) * u.deg) / acsconstants.ACS_PLATESCALE).to_value(u.pix)
+                                ## Calculate the residuals
+                                hst1pass['resXi'][selection] = (
+                                        hst1pass['xi'][selection].value - hst1pass['xiRef'][selection].value)
+                                hst1pass['resEta'][selection] = (
+                                        hst1pass['eta'][selection].value - hst1pass['etaRef'][selection].value)
 
-                                    ## Calculate the residuals
-                                    hst1pass['resXi'][selection] = (
-                                            hst1pass['xi'][selection].value - hst1pass['xiRef'][selection].value)
-                                    hst1pass['resEta'][selection] = (
-                                            hst1pass['eta'][selection].value - hst1pass['etaRef'][selection].value)
+                                ## print("CD_ITERATION:", (iteration3 + 1))
+                                ## print(CDMatrix)
+                                ## print(hst1pass['resXi', 'resEta'][selection].to_pandas().describe())
 
-                                    ## print("CD_ITERATION:", (iteration3 + 1))
-                                    ## print(CDMatrix)
-                                    ## print(hst1pass['resXi', 'resEta'][selection].to_pandas().describe())
+                                ## Re-calculate the weights, in case it's not a plate used for
+                                ## time-dependendent model calculation
+                                if (resids_indices.size <= 0):
+                                    residuals = np.vstack([hst1pass[selection]['resXi'].value,
+                                                           hst1pass[selection]['resEta'].value]).T
+                                    this_weights = np.ones(residuals.shape[0])
 
-                                    ## Re-calculate the weights for the next iteration, in case it's not a plate used for
-                                    ## time-dependendent model calculation
-                                    if (resids_indices.size <= 0):
-                                        residuals = np.vstack([hst1pass[selection]['resXi'].value,
-                                                               hst1pass[selection]['resEta'].value]).T
+                                    ## Use the weights to estimate the mean and covariance matrix of the residual distribution
+                                    mean, cov = stat.estimateMeanAndCovarianceMatrixRobust(residuals, this_weights)
 
-                                        ## Use the weights to estimate the mean and covariance matrix of the residual distribution
-                                        mean, cov = stat.estimateMeanAndCovarianceMatrixRobust(residuals,
-                                                                                               hst1pass[selection]['weights'].value)
-
-                                        ## Assign weights based on the standardized distance of the residuals from the mean
-                                        hst1pass[selection]['weights'] = stat.wdecay(stat.getMahalanobisDistances(residuals,
-                                                                                                                  mean,
-                                                                                                                  np.linalg.inv(
-                                                                                                                      cov)))
+                                    ## Assign weights based on the standardized distance of the residuals from the mean
+                                    hst1pass[selection]['weights'] = stat.wdecay(stat.getMahalanobisDistances(residuals,
+                                                                                                              mean,
+                                                                                                              np.linalg.pinv(
+                                                                                                                  cov)))
 
                                 ## Build the transformation model for the corners
                                 HCorners, _ = sip.buildModel(xCorners, yCorners, 1)
@@ -2962,25 +2932,6 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                                          acsconstants.ACS_PLATESCALE).to_value(u.pix)])
 
                                 ra0Im, dec0Im = c0Im.ra.value, c0Im.dec.value
-
-                                xi0, eta0 = self.wcsRef.wcs_world2pix(np.array([ra0Im]), np.array([dec0Im]), 1)
-
-                                xi0  = float(self.wcsRef.to_header()['CRPIX1']) - xi0[0]
-                                eta0 = eta0[0] - float(self.wcsRef.to_header()['CRPIX2'])
-
-                                selection = (hst1pass['k'] == chip)
-
-                                ## Here the coordinates are centered to a common point, CRVAL1, CRVAL2 of
-                                ## the reference WCS
-                                hst1pass['xi'][selection]  = hst1pass['xi'][selection] + xi0
-                                hst1pass['eta'][selection] = hst1pass['eta'][selection] + eta0
-
-                                hst1pass['xiRef'][selection]  = hst1pass['xiRef'][selection] + xi0
-                                hst1pass['etaRef'][selection] = hst1pass['etaRef'][selection] + eta0
-
-                                ## Re-center the corners
-                                thisCorner[0] += xi0
-                                thisCorner[1] += eta0
 
                                 corners.append(thisCorner)
                                 cornerColors.append(chipColor)
@@ -3021,7 +2972,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                                                        hst1pass['weights'][selection].value))
 
 
-                            self._writeData(rootname, filterName, chip, t_acs.decimalyear, pa_v3, orientat, vaFactor, tExp,
+                            self._writeData(rootname, filterName, chip, t_acs.tcb.decimalyear, pa_v3, orientat, vaFactor, tExp,
                                             posTarg1, posTarg2, 0, nStars0, nStars1, rmsX, rmsY, rmsXi, rmsEta,
                                             ra0Im, dec0Im, CDMatrix, thisCoeffsA.flatten(), thisCoeffsB.flatten(),
                                             CX.flatten(), CY.flatten(), R)
@@ -3113,18 +3064,19 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             ## print("FINAL RESIDUALS (COMBINED):")
                             df_resids = hst1pass.to_pandas()
 
-                            xi0  = float(self.wcsRef.to_header()['CRPIX1'])
-                            eta0 = float(self.wcsRef.to_header()['CRPIX2'])
-
-                            ## df_resids['xi']  = xi0 - df_resids['xi']
-                            ## df_resids['eta'] = df_resids['eta'] - eta0
-                            ## print(corners)
-
                             selection = (df_resids['refCatIndex'] >= 0) & df_resids['retained']
 
-                            ## print(df_resids.loc[selection, ['resXi', 'resEta']].describe())
-                            ax3[2, 0].plot(xi0 - self.refCat['xt'], self.refCat['yt'] - eta0, '.', markersize=1,
-                                           alpha=0.5, color='#fc8d62', zorder=0, rasterized=True)
+                            self.refCat = coords.getNormalCoordinatesInTable(self.refCat, 'xt', 'yt',
+                                                                             self.wcsRef, pqr0=self.pqr0)
+
+                            ## ...then we extract the values and convert them to pixels
+                            xiRef = (self.refCat['xi'].values * u.arcsec) / acsconstants.ACS_PLATESCALE.to(
+                                u.arcsec / u.pix)
+                            etaRef = (self.refCat['eta'].values * u.arcsec) / acsconstants.ACS_PLATESCALE.to(
+                                u.arcsec / u.pix)
+
+                            ax3[2, 0].plot(xiRef, etaRef, '.', markersize=1, alpha=0.5, color='#fc8d62', zorder=0,
+                                           rasterized=True)
 
                             sns.scatterplot(data=df_resids[selection], x='resXi', y='resEta', hue='weights', legend=False,
                                             ax=ax3[1, 1],
@@ -3263,7 +3215,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                     and (posTargResultant <= self.max_pos_targs)):
                 pa_v3 = float(hduList[0].header['PA_V3'])
 
-                dt = t_acs.tcb.jyear - self.tRef0.tcb.jyear
+                dt = t_acs.tcb.decimalyear - self.tRef0.tcb.decimalyear
 
                 ## We use the observation time, in combination with the proper motions to move
                 ## the coordinates into the time

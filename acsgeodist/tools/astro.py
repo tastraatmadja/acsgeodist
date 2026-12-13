@@ -252,7 +252,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
                     site=None, accept_max_model=False, min_dt = 1.0, outlier_threshold=0.2,
                     eccentricity=0.0, period=10.0 * u.yr, t_periastron=Time(2016.0, format='decimalyear', scale='tcb')):
     ## Just to be safe, get rid of any measurements with NaN xi and eta
-    df = df.loc[~df[['xi', 'eta']].isna().any(axis=1)].reset_index(drop=True)
+    ## df = df.loc[~df[['xi', 'eta']].isna().any(axis=1)].reset_index(drop=True)
 
     if t0 is None:
         t0 = Time(df['time_tcb'].median(), format='decimalyear', scale='tcb')
@@ -389,8 +389,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
                     ## Break if the weights does not change by much
                     if ((w_sum_diff <= 1.e-6) or (retained[retained].size <= N_PARAMS[model])):
                         if (retained[retained].size <= N_PARAMS[model]):
-                            print("Failure to find a solution, breaking off iteration for {0:s}".format(
-                                df.iloc[0]['source_name']))
+                            print("Failure to find a solution, breaking off iteration")
                         break
                     else:
                         X = X[~rejected]
@@ -420,8 +419,8 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
 
                     if update_weights:
                         df.loc[indices, 'weights'] = w[0::NAXIS]
-                        df.loc[indices, 'res_xi']  = r[0::NAXIS] * 1000.0
-                        df.loc[indices, 'res_eta'] = r[1::NAXIS] * 1000.0
+                        df.loc[indices, 'resXi']  = r[0::NAXIS] * 1000.0
+                        df.loc[indices, 'resEta'] = r[1::NAXIS] * 1000.0
 
                 if verbose:
                     print("MODEL {:d}".format(model+1), "RMS = {0:0.3f} mas".format(rms * 1000.0),
@@ -522,7 +521,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
                                                             coords.getCelestialCoordinatesOfNormalTriad(pqr0))
     source_name = generateSourceID(c)
 
-    df['source_name'] = source_name
+    df['sourceID'] = source_name
 
     dict = {'source_name': source_name,
             PARAM_NAMES[0]: c.ra.deg,
@@ -549,12 +548,13 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
             else:
                 dict[col_name] = 0.0
 
-    std_flux = stat.getRobustStdDev(df.loc[indices, 'z'].values)
+    flux = 10.00 ** (-0.4 * df['W'].values)
+    std_flux = stat.getRobustStdDev(flux)
     if (df.loc[indices, 'weights'].sum() > 0):
-        flux_mean = stat.getWeightedAverage(df.loc[indices, 'z'].values, df.loc[indices, 'weights'])
+        flux_mean = stat.getWeightedAverage(flux[indices], df.loc[indices, 'weights'])
         median_q = df.loc[indices, 'q'].median()
     else:
-        flux_mean = df['z'].median()
+        flux_mean = np.nanmedian(flux)
         median_q = df['q'].median()
 
     dict['ref_epoch'] = t0.tcb.decimalyear
@@ -583,7 +583,8 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
     if (dict['problem'] < 0):
         dict['usable'] = False
 
-    dict['median_q'] = median_q
+    dict['q_median'] = median_q
+    dict['mag_mean'] = -2.5 * flux_mean
     dict['flux_mean'] = flux_mean
     dict['std_flux'] = std_flux
 
@@ -610,4 +611,78 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
     df_solution = pd.DataFrame(dict, index=[0])
     df_solution['p_val'] = df_solution['p_val'].map('{:.6e}'.format)
 
-    return df_solution, df
+    return df_solution, df[['sourceID', 'weights', 'resXi', 'resEta']]
+
+def getCDMatrix(xiInt, etaInt, xiRef, etaRef, weights=None, max_iter=100, verbose=False):
+    ## Select only stars with finite values. No NaNs.
+    selection0 = np.isfinite(xiInt) & np.isfinite(etaInt) & np.isfinite(xiRef) & np.isfinite(etaRef)
+
+    n_data = xiInt[selection0].size
+
+    selection = selection0
+    ## Additional selection if weights is not None
+    weights2 = None
+    if weights is not None:
+        selection = selection0 & np.isfinite(weights) & (weights > 0)
+        weights2  = weights[selection]
+
+    H, _ = sip.buildModel(xiInt, etaInt, 1, scalerX=1.0, scalerY=1.0)
+
+    n_pars = H.shape[1]
+
+    reg = LinearRegression(fit_intercept=False, copy_X=True)
+
+    C1 = np.zeros(n_pars)
+    C2 = np.zeros_like(C1)
+    if (selection[selection].size > n_pars):
+        reg.fit(H[selection], xiRef[selection], sample_weight=weights2)
+
+        C1 = reg.coef_
+
+        reg.fit(H[selection], etaRef[selection], sample_weight=weights2)
+
+        C2 = reg.coef_
+    elif ((selection0[selection0].size > n_pars) and (weights is not None) and (weights[selection].sum() < n_pars)):
+        selection = selection0
+
+        weights2 = np.zeros(xiInt.size)
+
+        ## Initialize the weights with unity
+        weights2[selection] = 1.0
+        for iteration in range(max_iter):
+            reg.fit(H[selection], xiRef[selection], sample_weight=weights2[selection])
+
+            C1 = reg.coef_
+
+            reg.fit(H[selection], etaRef[selection], sample_weight=weights2[selection])
+
+            C2 = reg.coef_
+
+            rx = xiRef[selection] - H[selection] @ C1
+            ry = etaRef[selection] - H[selection] @ C2
+
+            residuals = np.vstack([rx, ry]).T
+
+            mean, cov = stat.estimateMeanAndCovarianceMatrixRobust(residuals, weights2[selection])
+
+            previousWeightSum = weights2.sum()
+
+            weights2[selection] = stat.wdecay(stat.getMahalanobisDistances(residuals, mean, np.linalg.pinv(cov)))
+
+            weightSum = weights2.sum()
+
+            weightSumDiff = np.abs(weightSum - previousWeightSum) / weightSum
+
+            if verbose:
+                print((iteration+1), C1, C2,
+                      np.sqrt(np.nanmean(weights2[selection] * (rx.flatten() ** 2)) / weights2[selection].sum()) * 3600.0 * 1000,
+                      np.sqrt(np.nanmean(weights2[selection] * (ry.flatten() ** 2)) / weights2[selection].sum()) * 3600.0 * 1000,
+                      weightSum, weightSumDiff
+                      )
+
+            if (weightSumDiff <= 1.0e-12):
+                break
+
+            selection[weights2 <= 0.0] = False
+
+    return np.vstack([C1, C2])
