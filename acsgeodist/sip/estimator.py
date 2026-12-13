@@ -1540,7 +1540,7 @@ class SIPEstimator:
 
         nParsAxis = sip.getUpperTriangularMatrixNumberOfElements(n)
 
-        columns = ['rootname', 'filter', 'chip', 'time', 'pa_v3', 'orientat', 'vaFactor', 'tExp', 'posTarg1',
+        columns = ['rootname', 'filter', 'chip', 'time_tcb', 'pa_v3', 'orientat', 'vaFactor', 'tExp', 'posTarg1',
                    'posTarg2', 'nIterTotal', 'nStars0', 'nStars1', 'rmsX', 'rmsY', 'rmsXi', 'rmsEta', 'crval1',
                    'crval2', 'cd11', 'cd12', 'cd21', 'cd22']
         for ppp in range(nParsAxis):
