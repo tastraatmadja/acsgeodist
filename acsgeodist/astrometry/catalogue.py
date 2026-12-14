@@ -140,10 +140,11 @@ class SourceCollector:
         logger.info("NUMBER OF FILES: {0:d}".format(n_files))
 
         all_obsdata_filename = '{0:s}/individualObservations.h5'.format(outdir)
+        source_indices_filename = '{0:s}/source_indices.pkl'.format(outdir)
         refcat_filename = '{0:s}/PPMPLXCatalogue_tRef{1:0.1f}.csv'.format(outdir, self.tRef.tcb.decimalyear)
         obsdata_outdir = '{0:s}/obs_data'.format(outdir)
 
-        if ((not os.path.exists(all_obsdata_filename)) or (not os.path.exists(refcat_filename))):
+        if ((not os.path.exists(all_obsdata_filename)) or (not os.path.exists(refcat_filename)) or (not os.path.exists(source_indices_filename))):
             start_time_all = time.time()
 
             cat = None
@@ -326,6 +327,10 @@ class SourceCollector:
 
             ## Writing the reference catalog
             df_cat.loc[argsel].to_csv(refcat_filename, index=False)
+
+            ## Writing the source indices
+            df_source_indices = pd.DataFrame(data={'source_indices': source_indices})
+            df_source_indices.loc[argsel].to_pickle(source_indices_filename)
 
             obsdata['hasRefCat'] = False
             obsdata['refCatID'] = -1
