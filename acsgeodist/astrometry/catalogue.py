@@ -327,13 +327,23 @@ class SourceCollector:
             ## Writing the reference catalog
             df_cat.loc[argsel].to_csv(refcat_filename, index=False)
 
+            obsdata['hasRefCat'] = False
+            obsdata['refCatID'] = -1
+            obsdata['refCatIndex'] = -1
+            obsdata['nAppearances'] = np.nan
+            obsdata['refCatMag'] = np.nan
+
             with pd.HDFStore(all_obsdata_filename, 'w') as store:
                 store.append("pqr0", pd.DataFrame(self.pqr0), index=False, append=True, complevel=None)
                 for source_idx, arg in enumerate(argsel):
                     source_name = df_cat.loc[arg, 'source_name']
                     this_source_indices = source_indices[argsel]
 
-                    obsdata.loc[this_source_indices, 'source_idx'] = source_idx
+                    obsdata.loc[this_source_indices, 'hasRefCat'] = True
+                    obsdata.loc[this_source_indices, 'refCatID'] = source_idx
+                    obsdata.loc[this_source_indices, 'refCatIndex'] = source_idx
+                    obsdata.loc[this_source_indices, 'nAppearances'] = df_cat.log[arg, 'n_obs']
+                    obsdata.loc[this_source_indices, 'refCatMag'] = df_cat.log[arg, 'mag_mean']
 
                     store.append(source_name, obsdata.loc[this_source_indices].reset_index(drop=True), index=False,
                                  append=True, format='table', complevel=None, min_itemsize=64)
@@ -403,7 +413,7 @@ class SourceCollector:
         source_indices_out = []
         for this_source_indices in _source_indices[slice_input]:
             this_max_n_model = self.max_n_model
-            df_in = _obsdata.iloc[this_source_indices].reset_index(drop=True)[['xi', 'eta', 'time_tcb', 'vafactor',
+            df_in = _obsdata.iloc[this_source_indices].reset_index(drop=True)[['xi', 'eta', 'time_tcb',
                                                                                'z', 'W', 'q', 'weights',
                                                                                'resXi', 'resEta']]
             df_cat, df_obs = astro.solveAstrometry(df_in, _pqr0, t0=_t0, max_n_model=-1, models=[self.max_n_model-1],

@@ -258,7 +258,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
     if t0 is None:
         t0 = Time(df['time_tcb'].median(), format='decimalyear', scale='tcb')
 
-    xi, eta, t, vafactor = df[['xi', 'eta', 'time_tcb', 'vafactor']].values.astype(float).T
+    xi, eta, t = df[['xi', 'eta', 'time_tcb']].values.astype(float).T
 
     dt = t.max() - t.min()
 
@@ -268,8 +268,8 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
 
     y = np.zeros((n_data, 1))
 
-    y[0::2, 0] = xi * vafactor
-    y[1::2, 0] = eta * vafactor
+    y[0::2, 0] = xi
+    y[1::2, 0] = eta
 
     w = np.ones(len(df))
 
@@ -389,7 +389,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
 
                     if verbose:
                         print((iteration + 1),
-                              "N_OBS = {0:d}/{1:d}".format(xi[retained[::NAXIS]].size, (xi.size)),
+                              "N_OBS = {0:d}/{1:d}".format(int(retained[retained].size / 2), (xi.size)),
                               "N_OUTLIER = {:d}".format(n_outlier),
                               "RMS = {0:.2f} mas".format(rms * 1000.0),
                               "RED_CHI_SQ = {0:.3f}".format(red_chi_sq), "DOF: {:0.0f}".format(dof),
