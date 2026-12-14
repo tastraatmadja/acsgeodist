@@ -337,7 +337,7 @@ class SourceCollector:
                 store.append("pqr0", pd.DataFrame(self.pqr0), index=False, append=True, complevel=None)
                 for source_idx, arg in enumerate(argsel):
                     source_name = df_cat.loc[arg, 'source_name']
-                    this_source_indices = source_indices[argsel]
+                    this_source_indices = source_indices[arg]
 
                     obsdata.loc[this_source_indices, 'hasRefCat'] = True
                     obsdata.loc[this_source_indices, 'refCatID'] = source_idx
