@@ -266,11 +266,6 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
 
     n_data = NAXIS * xi.size
 
-    y = np.zeros((n_data, 1))
-
-    y[0::2, 0] = xi
-    y[1::2, 0] = eta
-
     w = np.ones(len(df))
 
     best_solution = np.zeros(N_PARAMS[-1])
@@ -313,6 +308,11 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
             ## The models does not change so we initialize them outside the loop
             X = getAstrometricModel(t, t0, model=model+1, pqr0=pqr0, site=site,
                                     e=eccentricity, tp=t_periastron, P=period)
+
+            y = np.zeros((n_data, 1))
+            y[0::2, 0] = xi
+            y[1::2, 0] = eta
+
             if ((model+1) > 3):
                 n_params = 9
             else:
