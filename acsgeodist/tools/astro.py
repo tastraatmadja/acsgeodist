@@ -282,8 +282,10 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
     best_F = np.nan
     best_p_val = 1.0
 
-    flux_mean = df['z'].median()
-    std_flux  = stat.getRobustStdDev(df['z'].values)
+    flux = 10.00 ** (-0.4 * df['W'].values)
+
+    flux_mean = np.nanmedian(flux)
+    std_flux  = stat.getRobustStdDev(flux)
     median_q  = df['q'].median()
 
     indices = np.arange(xi.size)
@@ -304,7 +306,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
     elif (models is None):
         models = [2, 3]
 
-    if (n_data > N_PARAMS[0]) and (dt > min_dt):
+    if (n_data > N_PARAMS[models[0]]) and (dt > min_dt):
         ## Run model selection if there are at least 2 epochs
         prev_chi_sq = np.inf
         for i_model, model in enumerate(models):
@@ -554,14 +556,9 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
             else:
                 dict[col_name] = 0.0
 
-    flux = 10.00 ** (-0.4 * df['W'].values)
-    std_flux = stat.getRobustStdDev(flux)
     if (df.loc[indices, 'weights'].sum() > 0):
         flux_mean = stat.getWeightedAverage(flux[indices], df.loc[indices, 'weights'])
         median_q = df.loc[indices, 'q'].median()
-    else:
-        flux_mean = np.nanmedian(flux)
-        median_q = df['q'].median()
 
     dict['ref_epoch'] = t0.tcb.decimalyear
     dict['rms'] = best_rms * 1000.0 ## Conversion to miliarcsecond

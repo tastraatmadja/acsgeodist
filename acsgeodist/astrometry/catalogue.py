@@ -131,7 +131,7 @@ class SourceCollector:
 
 
     def collectIndividualSources(self, fit_summary_table_filenames, resids_filenames, outdir='./',
-                                 verbose=False, write_tmp_obsdata=False, nCPUs=-1):
+                                 verbose=False, write_tmp_obsdata=False, nCPUs=-1, test=False):
         if not os.path.exists(outdir):
             os.makedirs(outdir)
 
@@ -278,7 +278,8 @@ class SourceCollector:
                 if ((timeRange > self.min_time_range_write) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
 
-                    ## return cat, obsdata, source_indices
+                    if test:
+                        return cat, obsdata, source_indices
 
                     if (i_file < (n_files -1)):
                         this_tRef = Time(0.5 * (tStart + tEnd), format='decimalyear', scale='tcb')
@@ -289,7 +290,7 @@ class SourceCollector:
 
                     logger.info("N_SOURCES (SO FAR): {0:d} {1:d},".format(len(cat), len(source_indices))+
                           " N_MEASUREMENTS: {0:d},".format(len(obsdata))+
-                          " Time range: {0:0.3f} yr".format(timeRange))
+                          " Time range: {0:0.3f} yr".format(tEnd - tStart))
                     logger.info("Calculating proper motion while updating the reference catalog...")
                     cat, df_cat, obsdata, source_indices = self.generate_astrometric_catalog(obsdata, source_indices,
                                                                                              self.pqr0, this_tRef,
