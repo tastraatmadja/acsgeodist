@@ -347,8 +347,8 @@ class SourceCollector:
                     obsdata.loc[this_source_indices, 'hasRefCat'] = True
                     obsdata.loc[this_source_indices, 'refCatID'] = source_idx
                     obsdata.loc[this_source_indices, 'refCatIndex'] = source_idx
-                    obsdata.loc[this_source_indices, 'nAppearances'] = df_cat.log[arg, 'n_obs']
-                    obsdata.loc[this_source_indices, 'refCatMag'] = df_cat.log[arg, 'mag_mean']
+                    obsdata.loc[this_source_indices, 'nAppearances'] = df_cat.loc[arg, 'n_obs']
+                    obsdata.loc[this_source_indices, 'refCatMag'] = df_cat.loc[arg, 'mag_mean']
 
                     store.append(source_name, obsdata.loc[this_source_indices].reset_index(drop=True), index=False,
                                  append=True, format='table', complevel=None, min_itemsize=64)
