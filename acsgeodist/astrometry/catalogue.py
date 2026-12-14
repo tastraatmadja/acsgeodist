@@ -545,9 +545,16 @@ class SourceCollector:
         del obsdata_out
         gc.collect()
 
+        ## Add coordinates in the reference WCS frame
+        df_refcat['x'], df_refcat['y'] = self.wcsRef.wcs_world2pix(df_refcat['ra'].values * u.deg,
+                                                                   df_refcat['dec'].values * u.deg, 1)
+
+        df_refcat['pm_x'] = (-df_refcat['pmra'].values * u.mas / u.yr / acsconstants.ACS_PLATESCALE).to_value(u.pix / u.yr)
+        df_refcat['pm_y'] = (df_refcat['pmdec'].values * u.mas / u.yr / acsconstants.ACS_PLATESCALE).to_value(u.pix / u.yr)
+
         ## Add more reason for a star to be unusable due to its high RMS
         median_rms = df_refcat.loc[df_refcat['rms'] > 0, 'rms'].median()
-        unusable = (df_refcat['rms'] / median_rms) > 2.0
+        unusable = (df_refcat['rms'] / median_rms) > 3.0
         df_refcat.loc[unusable, 'problem'] = astro.RMS_TOO_LARGE
         df_refcat.loc[unusable, 'usable'] = False
 
