@@ -248,9 +248,10 @@ def concatenate(catalog1, catalog2):
                     distance=1.0e+9 * u.pc, frame='icrs')
 
 def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb'),
-                    max_n_model=3, models=None, max_iter=100, n_sigma_threshold=3, update_weights=True, verbose=False,
-                    site=None, accept_max_model=False, min_dt = 1.0, outlier_threshold=0.2,
-                    eccentricity=0.0, period=10.0 * u.yr, t_periastron=Time(2016.0, format='decimalyear', scale='tcb')):
+                    max_n_model=3, models=None, max_iter=100, n_sigma_threshold=3, use_table_weights=True,
+                    update_weights=True, verbose=False, site=None, accept_max_model=False, min_dt = 1.0,
+                    outlier_threshold=0.2, eccentricity=0.0, period=10.0 * u.yr,
+                    t_periastron=Time(2016.0, format='decimalyear', scale='tcb')):
     ## Just to be safe, get rid of any measurements with NaN xi and eta
     ## df = df.loc[~df[['xi', 'eta']].isna().any(axis=1)].reset_index(drop=True)
 
@@ -317,6 +318,11 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
 
             if (n_data > n_params):
                 w = np.ones(NAXIS * len(df))
+                if use_table_weights:
+                    n_non_zero_weights = len(df.loc[df['weights'] >= outlier_threshold])
+                    weight_sum = df['weights'].sum()
+                    if ((n_non_zero_weights > n_params) and (weight_sum > n_params)):
+                        w = np.repeat(df['weights'].values, NAXIS)
 
                 indices = np.arange(xi.size)
 
@@ -561,7 +567,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
     dict['rms'] = best_rms * 1000.0 ## Conversion to miliarcsecond
     dict['red_chi_sq'] = best_red_chi_sq
     dict['n_obs'] = xi.size
-    dict['n_used'] = indices.size
+    dict['n_used'] = len(df.loc[df['weights'] >= outlier_threshold])
     dict['dt'] = df['time_tcb'].max() - df['time_tcb'].min()
     dict['best_model'] = best_model
     dict['F_stat'] = best_F

@@ -70,7 +70,7 @@ class SourceCollector:
     def __init__(self, wcsRef, q_min=None, q_max=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None,
                  max_sep=None, min_n_epoch=None, min_n_obs=None, min_time_range_astrometry=1.0,
                  min_time_range_write=10.0, rewrite_obsdata=True, max_n_model=2, update_weights=True,
-                 tRef=Time(2017.50, format='decimalyear', scale='tcb')):
+                 use_table_weights=False, tRef=Time(2017.50, format='decimalyear', scale='tcb')):
         self.q_min = 1.e-6
         self.q_max = 0.5
         self.min_t_exp = 99.0
@@ -120,6 +120,10 @@ class SourceCollector:
             self.update_weights = update_weights
         else:
             self.update_weights = True
+        if (use_table_weights is not None):
+            self.use_table_weights = use_table_weights
+        else:
+            self.use_table_weights = True
         if (rewrite_obsdata is not None):
             self.rewrite_obsdata = rewrite_obsdata
         else:
@@ -403,7 +407,8 @@ class SourceCollector:
                                                                                'resXi', 'resEta']]
             df_cat, df_obs = astro.solveAstrometry(df_in, _pqr0, t0=_t0, max_n_model=-1, models=[self.max_n_model-1],
                                                    accept_max_model=True, min_dt=self.min_time_range_astrometry,
-                                                   max_iter=100, update_weights=self.update_weights)
+                                                   max_iter=100, update_weights=self.update_weights,
+                                                   use_table_weights=self.use_table_weights)
             df_cat_out.append(df_cat)
             obsdata_out.append(df_obs)
             source_indices_out.append(this_source_indices)
