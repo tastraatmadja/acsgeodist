@@ -427,7 +427,7 @@ def solveAstrometry(df, pqr0, t0=Time(2017.5, format='decimalyear', scale='tcb')
 
                     if update_weights:
                         df.loc[indices, 'weights'] = w[0::NAXIS]
-                        df.loc[indices, 'resXi']  = r[0::NAXIS] * 1000.0
+                        df.loc[indices, 'resXi'] = r[0::NAXIS] * 1000.0
                         df.loc[indices, 'resEta'] = r[1::NAXIS] * 1000.0
 
                 if verbose:
