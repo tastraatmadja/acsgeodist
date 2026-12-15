@@ -40,25 +40,12 @@ from acsgeodist.tools import astro, coords, reader, sip, stat, time as timetools
 
 logger = logging.getLogger(__name__)
 
-N_WRITE = 100
+BATCH_SIZE = 1000
 
 MIN_N_OBS = 3
-
 MAX_N_MODEL = 3
-
 MIN_TIME_RANGE_ASTROMETRY = 1.0
 MIN_TIME_RANGE_WRITE = 10.0
-
-ONE_SIGMA   = 68.2689492
-THREE_SIGMA = 99.7300204
-
-N_SIGMA_THRESHOLD = np.array([0.0, 3.0, 5.0])
-
-N_PARAMS = np.array([2, 4, 5])
-
-PM = np.full_like(N_PARAMS, 1.0 / 3.0, dtype=float)
-
-LOG_PM = np.log(PM)
 
 HEIGHT  = 0.5 * u.deg
 WIDTH   = HEIGHT
@@ -68,7 +55,7 @@ MAX_RUWE = 1.2
 
 class SourceCollector:
     def __init__(self, wcsRef, q_min=None, q_max=None, min_t_exp=None, min_n_stars=None, max_pos_targs=None,
-                 max_sep=None, min_n_epoch=None, min_n_obs=None, min_time_range_astrometry=1.0,
+                 max_sep=None, min_n_obs=None, min_time_range_astrometry=1.0,
                  min_time_range_write=10.0, rewrite_obsdata=True, max_n_model=2, update_weights=True,
                  use_table_weights=False, tRef=Time(2017.50, format='decimalyear', scale='tcb')):
         self.q_min = 1.e-6
@@ -77,10 +64,8 @@ class SourceCollector:
         self.min_n_stars = 10000
         self.max_pos_targs = np.inf
         self.max_sep = 1.0 * u.pix
-        self.min_n_epoch = 5
-        self.min_n_obs = 10
+        self.min_n_obs = MIN_N_OBS
         self.min_time_range_astrometry = 1.0
-        self.n_sigma_threshold = deepcopy(N_SIGMA_THRESHOLD)
         self.tRef = deepcopy(tRef)
         self.wcsRef = deepcopy(wcsRef)
         self.ra0  = self.wcsRef.wcs.crval[0] * u.deg
@@ -100,8 +85,6 @@ class SourceCollector:
             self.max_pos_targs = max_pos_targs
         if (max_sep is not None):
             self.max_sep = max_sep
-        if (min_n_epoch is not None):
-            self.min_n_epoch = min_n_epoch
         if (min_n_obs is not None):
             self.min_n_obs = min_n_obs
         if (min_time_range_write is not None):
@@ -361,12 +344,13 @@ class SourceCollector:
 
             logger.info("Writing out observation data for individual sources...")
             start_time_write_obsdata = time.time()
-            with pd.HDFStore('test.h5', 'w', complevel=9, complib='blosc:zstd') as store:
+            with pd.HDFStore(all_obsdata_filename, 'w', complevel=9, complib='blosc:zstd') as store:
                 store.put('pqr0', pd.DataFrame(self.pqr0), index=False)
-                for name, start, n in zip(names, starts, lengths):
-                    if n:
-                        store.put(name, sel.iloc[start:start + n], format='fixed')
-
+                for k, (name, start, n) in enumerate(zip(names, starts, lengths)):
+                    if n > 0:
+                        batch_number = int(k  // BATCH_SIZE)
+                        key = r"/batch{0:04d}/{1:s}".format(batch_number, name)
+                        store.put(key, sel.iloc[start:start + n], format='fixed')
             logger.info("Finished writing out observation data of individual sources! Elapsed time: {:s}".format(
                 timetools.convertTime(time.time() - start_time_write_obsdata)))
 
