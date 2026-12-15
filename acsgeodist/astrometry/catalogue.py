@@ -136,8 +136,10 @@ class SourceCollector:
             os.makedirs(outdir)
 
         n_files = len(resids_filenames)
+        n_gdc_summary_table_filenames = len(fit_summary_table_filenames)
 
-        logger.info("NUMBER OF FILES: {0:d}".format(n_files))
+        logger.info("NUMBER OF FITS FILES: {0:d}".format(n_files))
+        logger.info("NUMBER OF GDC TABLE FILES: {0:d}".format(n_gdc_summary_table_filenames))
 
         all_obsdata_filename = '{0:s}/individualObservations.h5'.format(outdir)
         source_indices_filename = '{0:s}/source_indices.pkl'.format(outdir)
@@ -279,9 +281,6 @@ class SourceCollector:
                 if ((timeRange > self.min_time_range_write) or (i_file == (n_files - 1))):
                     tMin, tMax = time_tcb, -np.inf
 
-                    if test:
-                        return cat, obsdata, source_indices
-
                     if (i_file < (n_files -1)):
                         this_tRef = Time(0.5 * (tStart + tEnd), format='decimalyear', scale='tcb')
                     else:
@@ -306,6 +305,8 @@ class SourceCollector:
                         df_cat.to_csv(refcat_filename_tmp, index=False)
 
                     ## return cat, df_cat, obsdata, source_indices
+                    if test:
+                        return df_cat, obsdata, source_indices
 
                 '''
                 if (test and (i_file >= 199)):
@@ -325,42 +326,49 @@ class SourceCollector:
 
             logger.info("Found {} eligible sources!".format(argsel.size))
 
+            idx_list = [np.asarray(source_indices[arg]) for arg in argsel]
+            lengths = np.array([len(i) for i in idx_list])
+            rows = np.concatenate(idx_list)  # all matched row labels
+            src = np.repeat(np.arange(len(argsel)), lengths)  # source number for each row
+
+            cat_sel = df_cat.loc[argsel]
+            n_obs = cat_sel['n_obs'].to_numpy()
+            mags = cat_sel['m'].to_numpy()
+            names = cat_sel['source_name'].to_numpy()
+
             ## Writing the reference catalog
-            df_cat.loc[argsel].to_csv(refcat_filename, index=False)
+            cat_sel.to_csv(refcat_filename, index=False)
 
             ## Writing the source indices
-            df_source_indices = pd.DataFrame(data={'source_indices': source_indices})
-            df_source_indices.loc[argsel].to_pickle(source_indices_filename)
+            pd.DataFrame(data={'source_indices': idx_list}).to_pickle(source_indices_filename)
 
             obsdata['hasRefCat'] = False
             obsdata['refCatID'] = -1
             obsdata['refCatIndex'] = -1
-            obsdata['nAppearances'] = np.nan
-            obsdata['refCatMag'] = np.nan
+            obsdata['nAppearances'] = 0
+            obsdata['refCatMag'] = 99.99
 
-            with pd.HDFStore(all_obsdata_filename, 'w') as store:
-                store.append("pqr0", pd.DataFrame(self.pqr0), index=False, append=True, complevel=None)
-                for source_idx, arg in enumerate(argsel):
-                    source_name = df_cat.loc[arg, 'source_name']
-                    this_source_indices = source_indices[arg]
+            # One vectorized assignment per column
+            obsdata.loc[rows, 'hasRefCat'] = True
+            obsdata.loc[rows, 'refCatID'] = src
+            obsdata.loc[rows, 'refCatIndex'] = src
+            obsdata.loc[rows, 'nAppearances'] = n_obs[src]
+            obsdata.loc[rows, 'refCatMag'] = mags[src]
 
-                    obsdata.loc[this_source_indices, 'hasRefCat'] = True
-                    obsdata.loc[this_source_indices, 'refCatID'] = source_idx
-                    obsdata.loc[this_source_indices, 'refCatIndex'] = source_idx
-                    obsdata.loc[this_source_indices, 'nAppearances'] = df_cat.loc[arg, 'n_obs']
-                    obsdata.loc[this_source_indices, 'refCatMag'] = df_cat.loc[arg, 'm']
+            # Slice the rows belonging to each source without repeated boolean masks
+            sel = obsdata.loc[rows].reset_index(drop=True)
+            starts = np.concatenate([[0], np.cumsum(lengths)[:-1]])
 
-                    store.append(source_name, obsdata.loc[this_source_indices].reset_index(drop=True), index=False,
-                                 append=True, format='table', complevel=None, min_itemsize=64)
+            logger.info("Writing out observation data for individual sources...")
+            start_time_write_obsdata = time.time()
+            with pd.HDFStore('test.h5', 'w', complevel=9, complib='blosc:zstd') as store:
+                store.put('pqr0', pd.DataFrame(self.pqr0), index=False)
+                for name, start, n in zip(names, starts, lengths):
+                    if n:
+                        store.put(name, sel.iloc[start:start + n], format='fixed')
 
-                    if self.rewrite_obsdata:
-                        for epoch_id, group in obsdata.loc[this_source_indices].groupby('epoch_id'):
-                            obsdata_by_file[epoch_id].append(group)
-
-                    ## Drop the whole rows once they're flushed to save memory
-                    obsdata.loc[this_source_indices] = obsdata.loc[this_source_indices][0:0]
-
-            gc.collect()
+            logger.info("Finished writing out observation data of individual sources! Elapsed time: {:s}".format(
+                timetools.convertTime(time.time() - start_time_write_obsdata)))
 
             if (not self.rewrite_obsdata):
                 elapsed_time = time.time() - start_time_all
@@ -377,15 +385,15 @@ class SourceCollector:
                     os.makedirs(obsdata_outdir)
 
                 obsdata_filenames = []
-                for i_file, resids_filename in enumerate(resids_filenames):
+
+                for i_file, group in obsdata.groupby('epoch_id'):
                     base_name = file_dict[i_file]
 
                     obsdata_filename = '{0:s}/{1:s}_resids.csv'.format(obsdata_outdir, base_name)
 
-                    if (len(obsdata_by_file[i_file]) > 0):
-                        pd.concat(obsdata_by_file[i_file], ignore_index=True).to_csv(obsdata_filename,
-                                                                                     index=False)
-                        obsdata_filenames.append(obsdata_filename)
+                    group.to_csv(obsdata_filename, index=False)
+
+                    obsdata_filenames.append(obsdata_filename)
 
                 logger.info("Finished writing redistributed observation data into files! Elapsed time: {:s}".format(
                     timetools.convertTime(time.time() - start_time_rewrite)))
@@ -396,11 +404,6 @@ class SourceCollector:
 
                 logger.info("ALL DONE! Elapsed time: {0:s}".format(timetools.convertTime(elapsed_time)))
                 return all_obsdata_filename, refcat_filename, obsdata_filenames
-
-    def _concatenate_obsdata(self, item):
-        if isinstance(item, list):
-            return pd.concat(item, copy=False, ignore_index=True)
-        return item
 
     def _init_worker(self, obsdata, source_indices, pqr0, t0):
         global _obsdata
