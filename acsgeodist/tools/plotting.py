@@ -15,11 +15,11 @@ from mpl_toolkits.axes_grid1.inset_locator import BboxPatch
 import numpy as np
 
 
-def plot_values(fontsize):
+def plot_values(fontsize, usetex=True):
     plt.rcParams['image.cmap'] = 'viridis'
     plt.rcParams['xtick.direction'] = 'in'
     plt.rcParams['ytick.direction'] = 'in'
-    plt.rc('text', usetex=True)
+    plt.rc('text', usetex=usetex)
     plt.rc('font', family='serif')
     plt.rc('font', size=fontsize)
     plt.rc('axes', titlesize='large')
@@ -30,17 +30,15 @@ def plot_values(fontsize):
 
 
 # Default plot values
-def def_plot_values():
-    plot_values(12)
+def def_plot_values(usetex=True):
+    plot_values(12, usetex=usetex)
 
 
-def def_plot_values_large():
-    plot_values(16)
+def def_plot_values_large(usetex=True):
+    plot_values(16, usetex=usetex)
 
-
-def def_plot_values_extra_large():
-    plot_values(20)
-
+def def_plot_values_extra_large(usetex=True):
+    plot_values(20, usetex=usetex)
 
 def getLogTickMarks(xmin, xmax, dx=1):
     minTicks = math.floor(math.log10(xmin))

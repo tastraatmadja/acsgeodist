@@ -37,7 +37,7 @@ class WCSAlignment:
     xLabel0, yLabel0 = r'$X$ [pix]', r'$Y$ [pix]'
 
     ## Plotting footprint
-    xSize1 = 10
+    xSize1 = 8
     ySize1 = xSize1
 
     markerSize1 = 1
@@ -46,6 +46,8 @@ class WCSAlignment:
 
     refStarColor    = '#ca0020'  ## RED
     nonRefStarColor = '#0571b0'  ## BLUE
+
+    plotting.def_plot_values_large(usetex=False)
 
     def __init__(self, referenceCatalog, referenceWCS, tRef0, refImage=None, n_image_stars=1000, n_ref_stars=1000,
                  in_footprint=True, qMax=0.3, min_n_good_sources=100, max_sep_init=5.0 * u.pix,
@@ -101,7 +103,7 @@ class WCSAlignment:
         nCols0 = 1
 
         ## Plotting detected sources
-        xSize0 = 12
+        xSize0 = 8
         ySize0 = xSize0
 
         shiftInfoFilename = "{0:s}/shifts_pOrder{1:d}.txt".format(outDir, self.pOrder)
@@ -316,7 +318,14 @@ class WCSAlignment:
                                                                                 WCSAlignment.hx,
                                                                                 WCSAlignment.hy)
 
+                        argsort = np.argsort(corrIm, axis=None)
+                        best_idx = np.unravel_index(argsort[-1], corrIm.shape)
+                        second_best_idx = np.unravel_index(argsort[-2], corrIm.shape)
+
+                        contrast = corrIm[best_idx] / corrIm[second_best_idx]
+
                         print("SHIFT:", shiftX, shiftY)
+                        print("CONTRAST:", contrast)
 
                         if ((abs(shiftX) < WCSAlignment.MAX_SHIFT) and (abs(shiftY) < WCSAlignment.MAX_SHIFT)):
                             ## Display the 2d phase correlation image on the main plot and the 1d phase correlation on the top and right subplots
@@ -334,20 +343,37 @@ class WCSAlignment:
                             ax2[1, 0].imshow(corrIm, aspect='auto', interpolation='None', vmin=vmin2,
                                              vmax=vmax2)
 
+                            ax2[1, 0].plot((corrIm.shape[1] // 2), (corrIm.shape[0] // 2), 'r+')
+
                             ax2[1, 0].plot(corrIdx[1], corrIdx[0], 'wx')
+
+                            ax2[1, 0].xaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[1, 0].xaxis.set_minor_locator(ticker.AutoMinorLocator())
+                            ax2[1, 0].yaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[1, 0].yaxis.set_minor_locator(ticker.AutoMinorLocator())
 
                             ## We don't need this plot so set it to invisible
                             ax2[0, 1].set_visible(False)
 
                             ## This is the aux plot where we make the 1d phase correlation along x-axis, at the point that passes
                             ## through the maximum y.
-                            ax2[0, 0].plot(np.arange(corrIm.shape[1]), corrIm[corrIdx[0]], 'k-')
+                            ax2[0, 0].plot(np.arange(corrIm.shape[1]), corrIm[corrIdx[0]], 'b-', linewidth=1)
 
                             ax2[0, 0].set_ylabel(r'Correlation')
 
+                            ax2[0, 0].xaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[0, 0].xaxis.set_minor_locator(ticker.AutoMinorLocator())
+                            ax2[0, 0].yaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[0, 0].yaxis.set_minor_locator(ticker.AutoMinorLocator())
+
                             ## This is the aux plot where we make the 1d phase correlation along y-axis, at the point that passes
                             ## through the maximum x.
-                            ax2[1, 1].plot(corrIm[:, corrIdx[1]], np.arange(corrIm.shape[0]), 'k-')
+                            ax2[1, 1].plot(corrIm[:, corrIdx[1]], np.arange(corrIm.shape[0]), 'b-', linewidth=1)
+
+                            ax2[1, 1].xaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[1, 1].xaxis.set_minor_locator(ticker.AutoMinorLocator())
+                            ax2[1, 1].yaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[1, 1].yaxis.set_minor_locator(ticker.AutoMinorLocator())
 
                             ax2[1, 1].set_xlabel(r'Prob. Density')
                             ax2[1, 1].set_xlabel(r'Correlation')

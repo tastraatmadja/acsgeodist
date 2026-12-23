@@ -26,16 +26,14 @@ import time
 
 NAXIS = acsconstants.NAXIS
 
+N_PARS_TDD = 2
+
 ## Cross-matching parameters
 Q_MIN   = 1.e-6
 Q_MAX   = 1.0
 MAX_SEP = 3.0 * u.pix
 HEIGHT  = 0.5 * u.deg
 WIDTH   = HEIGHT
-
-## Number of linear parameters
-N_PARS_LINE  = 2
-N_PARS_CONST = 1
 
 N_ITER_OUTER   = 10
 N_ITER_INNER   = 100
@@ -124,6 +122,8 @@ class SIPEstimator:
         if (not self.individualZP):
             print("INDIVIDUAL CHIP ZERO POINT = FALSE. ZERO POINT FOR CHIP 2 IS MEASURED RELATIVE TO CHIP 1.")
 
+        plotting.def_plot_values_large(usetex=False)
+
     def processHST1PassFile(self, pOrder, hst1passFile, imageFilename, addendumFilename=None, detectorName='WFC',
                             outDir='.', individualZP=None, own_d2imtable=None, rotate='orientat', **kwargs):
         if (addendumFilename is None):
@@ -201,7 +201,7 @@ class SIPEstimator:
                 startTime0 = time.time()
 
                 ## Plotting detected sources
-                xSize1 = 12
+                xSize1 = 10
                 ySize1 = xSize1
 
                 nRows = self.n_chips
@@ -317,7 +317,7 @@ class SIPEstimator:
                         XC -= self.XRef
                         YC -= self.YRef
 
-                    xSize = 8
+                    xSize = 5
                     ySize = xSize
 
                     X, scalerArray = sip.buildModel(XC, YC, pOrder, scalerX=self.scalerX, scalerY=self.scalerY)
@@ -518,23 +518,24 @@ class SIPEstimator:
                                 ax.legend(frameon=True)
 
                                 ax.set_title(
-                                    '{0:s}, {1:s}, $p$ = {2:d}, iter1 {3:d}, iter2 {4:d}'.format(rootname, chipTitle,
+                                    '{0:s}, {1:s}\n$p$ = {2:d}, iter1 {3:d}, iter2 {4:d}'.format(rootname, chipTitle,
                                                                                                  pOrder, iteration + 1,
                                                                                                  iteration2 + 1))
 
-                                pp1.savefig(fig)
+                                pp1.savefig(fig, bbox_inches='tight', dpi=300)
 
                                 plt.close(fig=fig)
 
                                 ## Plotting residuals
-                                xSize2 = 12
+                                xSize2 = 10
                                 ySize2 = 0.5 * xSize2
 
                                 nRows2 = 2
                                 nCols2 = 2
 
                                 fig2, axes2 = plt.subplots(figsize=(xSize2, ySize2), nrows=nRows2, ncols=nCols2,
-                                                           rasterized=True)
+                                                           width_ratios=[2, 1], rasterized=True, sharex='col',
+                                                           sharey='row')
 
                                 xLabels = [r'$X_{\rm raw}$ [pix]', r'$Y_{\rm raw}$ [pix]']
                                 yLabels = [r'$\Delta U$ [pix]', r'$\Delta V$ [pix]']
@@ -588,9 +589,6 @@ class SIPEstimator:
                                         axes2[axis1, axis2].fill_between([xMin[axis2], xMax[axis2]], [resMin, resMin],
                                                                          y2=[resMax, resMax], alpha=0.2, zorder=3)
 
-                                        axes2[axis1, axis2].set_xlabel(xLabels[axis2])
-                                        axes2[axis1, axis2].set_ylabel(yLabels[axis1])
-
                                         axes2[axis1, axis2].xaxis.set_major_locator(ticker.MultipleLocator(dX))
                                         axes2[axis1, axis2].xaxis.set_minor_locator(ticker.MultipleLocator(dMX))
 
@@ -602,6 +600,8 @@ class SIPEstimator:
                                 yMaxMin = np.nanmax(np.abs(np.array([yMin, yMax])))
 
                                 for axis1 in range(NAXIS):
+                                    axes2[1, axis1].set_xlabel(xLabels[axis1])
+                                    axes2[axis1, 0].set_ylabel(yLabels[axis1])
                                     for axis2 in range(NAXIS):
                                         axes2[axis1, axis2].set_ylim([-yMaxMin, +yMaxMin])
 
@@ -614,7 +614,7 @@ class SIPEstimator:
                                                                                                  pOrder, iteration + 1,
                                                                                                  iteration2 + 1))
 
-                                plt.subplots_adjust(wspace=0.25, hspace=0.3)
+                                plt.subplots_adjust(wspace=0.05, hspace=0.0)
 
                                 pp2.savefig(fig2, bbox_inches='tight', dpi=300)
 
@@ -1668,12 +1668,15 @@ class SIPEstimator:
 class TimeDependentBSplineEstimator(SIPEstimator):
     def __init__(self, tMin, tMax, referenceCatalog, referenceWCS, tRef0, pOrderIndiv, pOrder, kOrder, nKnots,
                  detectorName='WFC', qMax=0.5, min_n_app=3, max_pix_tol=1.0, min_n_refstar=100, min_t_exp=99.0,
-                 min_refstar_ratio=0.6, max_pos_targs=0.0, individualZP=True,
+                 min_refstar_ratio=0.6, max_pos_targs=0.0, individualZP=True, straight_line_fit=None, tdd_date=2004.5,
                  make_lithographic_and_filter_mask_corrections=True, own_d2imtable=True, cross_match=True):
         super().__init__(referenceCatalog, referenceWCS, tRef0, qMax=qMax, min_n_app=min_n_app, max_pix_tol=max_pix_tol,
                        min_n_refstar=min_n_refstar, min_refstar_ratio=min_refstar_ratio,
                        make_lithographic_and_filter_mask_corrections=make_lithographic_and_filter_mask_corrections,
                        own_d2imtable=own_d2imtable, cross_match=cross_match, individualZP=individualZP)
+        self.straight_line_fit = False
+        self.tdd_date = None
+
         self.pOrderIndiv = pOrderIndiv ## Maximum polynomial order that are inferred individually for each image
         self.pOrder      = pOrder      ## Total polynomial orders, including those with time-dependent model
         self.kOrder      = kOrder      ## B-spline order
@@ -1683,6 +1686,10 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
         self.detectorName = detectorName
         self._setDetectorParameters()
+
+        if (straight_line_fit is not None):
+            self.straight_line_fit = straight_line_fit
+            self.tdd_date = tdd_date
 
         ## These are numbers of parameters PER AXIS! Note the suffix A and B to indicate the axes
         n = self.pOrderIndiv + 1
@@ -1694,6 +1701,12 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
         self.nParsIndiv_A = []
         self.nParsIndiv_B = []
+
+        self.straightLinePars_A = []
+        self.straightLinePars_B = []
+
+        self.nStraightLinePars_A = []
+        self.nStraightLinePars_B = []
 
         for chipNumber in self.chip_numbers:
             thisIndivParsIndices_A = []
@@ -1717,8 +1730,23 @@ class TimeDependentBSplineEstimator(SIPEstimator):
             self.nParsIndiv_A.append(thisIndivParsIndices_A.size)
             self.nParsIndiv_B.append(thisIndivParsIndices_B.size)
 
+            if self.straight_line_fit:
+                self.straightLinePars_A.append(np.array([1], dtype=int))
+                self.straightLinePars_B.append(np.array([1], dtype=int))
+
+                self.nStraightLinePars_A.append(1)
+                self.nStraightLinePars_B.append(1)
+            else:
+                self.straightLinePars_A.append(np.array([], dtype=int))
+                self.straightLinePars_B.append(np.array([], dtype=int))
+                self.nStraightLinePars_A.append(0)
+                self.nStraightLinePars_B.append(0)
+
         self.nParsIndiv_A = np.array(self.nParsIndiv_A)
         self.nParsIndiv_B = np.array(self.nParsIndiv_B)
+
+        self.nStraightLinePars_A = np.array(self.nStraightLinePars_A)
+        self.nStraightLinePars_B = np.array(self.nStraightLinePars_B)
 
         self.splineParsIndices_A = []
         self.splineParsIndices_B = []
@@ -1734,9 +1762,9 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 for jj in range(n - ii):
                     ppp = sip.getUpperTriangularIndex(ii, jj)
 
-                    if ppp not in self.indivParsIndices_A[i]:
+                    if ((ppp not in self.indivParsIndices_A[i]) and (ppp not in self.straightLinePars_A[i])):
                         thisSplineParsIndices_A.append(ppp)
-                    if ppp not in self.indivParsIndices_B[i]:
+                    if ((ppp not in self.indivParsIndices_B[i]) and (ppp not in self.straightLinePars_B[i])):
                         thisSplineParsIndices_B.append(ppp)
 
             thisSplineParsIndices_A = np.array(sorted(thisSplineParsIndices_A))
@@ -1762,12 +1790,22 @@ class TimeDependentBSplineEstimator(SIPEstimator):
         print("INDIVIDUAL PARAMETER INDICES B:")
         for jjj, chipLabel in enumerate(self.chip_labels):
             print("{:13s}: {} {}".format(chipLabel, self.indivParsIndices_B[jjj], self.nParsIndiv_B[jjj]))
+        if self.straight_line_fit:
+            print("STRAIGHT LINE PARAMETER INDICES A:")
+            for jjj, chipLabel in enumerate(self.chip_labels):
+                print("{:13s}: {} {}".format(chipLabel, self.straightLinePars_A[jjj],
+                                             self.nStraightLinePars_A[jjj]))
+            print("STRAIGHT LINE PARAMETER INDICES B:")
+            for jjj, chipLabel in enumerate(self.chip_labels):
+                print("{:13s}: {} {}".format(chipLabel, self.straightLinePars_B[jjj],
+                                             self.nStraightLinePars_B[jjj]))
         print("SPLINE PARAMETER INDICES A:")
         for jjj, chipLabel in enumerate(self.chip_labels):
             print("{:13s}: {} {}".format(chipLabel, self.splineParsIndices_A[jjj], self.nParsSpline_A[jjj]))
         print("SPLINE PARAMETER INDICES B:")
         for jjj, chipLabel in enumerate(self.chip_labels):
             print("{:13s}: {} {}".format(chipLabel, self.splineParsIndices_B[jjj], self.nParsSpline_B[jjj]))
+        print("TDD_DATE:", self.tdd_date)
         print("K_ORDER AND NUMBER OF KNOTS:", self.kOrder, self.nKnots)
         print("NUMBER OF B-SPLINE PARAMETERS (PER COEFFICIENT):", self.nParsK)
 
@@ -1800,17 +1838,20 @@ class TimeDependentBSplineEstimator(SIPEstimator):
         self.indicesAll = []
 
         self.tAll = []
+        self.dtAll = []
 
         self.rootnamesAll = []
 
         self.xiAll = []
         self.etaAll = []
 
-        self.XpAll_A  = []
-        self.XkpAll_A = []
+        self.XpAll_A   = []
+        self.XtddAll_A = []
+        self.XkpAll_A  = []
 
-        self.XpAll_B  = []
-        self.XkpAll_B = []
+        self.XpAll_B   = []
+        self.XtddAll_B = []
+        self.XkpAll_B  = []
 
         self.xyRawAll = []
 
@@ -1831,9 +1872,10 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
         startTime = time.time()
 
-        indivDataFilenames   = []
-        modelCoeffsFilenames = []
-        outTableFilenames    = []
+        indivDataFilenames    = []
+        straightLineFilenames = []
+        modelCoeffsFilenames  = []
+        outTableFilenames     = []
 
         okays = []
 
@@ -1854,6 +1896,11 @@ class TimeDependentBSplineEstimator(SIPEstimator):
             modelCoeffsFilenames.append(modelCoeffsFilename)
             outTableFilenames.append(outTableFilename)
 
+            if self.straight_line_fit:
+                straightLineFilename = '{0:s}/straightLineCoefficients_chip{1:d}_tMin{2:0.4f}_tMax{3:0.4f}_FINAL.csv'.format(
+                    outDir, chip, self.tMin, self.tMax)
+                straightLineFilenames.append(straightLineFilename)
+
             if (os.path.exists(indivDataFilename) and os.path.exists(modelCoeffsFilename) and
                     os.path.exists(outTableFilename)):
                 okays.append(True)
@@ -1863,6 +1910,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
             self.plateIDAll.append([])
             self.indicesAll.append([])
             self.tAll.append([])
+            self.dtAll.append([])
             self.rootnamesAll.append([])
 
             self.xiAll.append([])
@@ -1870,6 +1918,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
             self.XpAll_A.append([])
             self.XpAll_B.append([])
+            self.XtddAll_A.append([])
+            self.XtddAll_B.append([])
             self.XkpAll_A.append([])
             self.XkpAll_B.append([])
 
@@ -1936,6 +1986,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 self.plateIDAll[jjj]   = np.hstack(self.plateIDAll[jjj])
                 self.indicesAll[jjj]   = np.hstack(self.indicesAll[jjj])
                 self.tAll[jjj]         = np.hstack(self.tAll[jjj])
+                self.dtAll[jjj]         = np.hstack(self.dtAll[jjj])
                 self.rootnamesAll[jjj] = np.hstack(self.rootnamesAll[jjj])
 
                 self.dxAll[jjj]   = np.hstack(self.dxAll[jjj])
@@ -1943,14 +1994,38 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 self.rollAll[jjj] = np.hstack(self.rollAll[jjj])
 
                 if (len(self.XpAll_A[jjj]) > 0):
-                    XAll_A[jjj] = sparse.hstack([sparse.block_diag(self.XpAll_A[jjj], format='csr'), sparse.vstack(self.XkpAll_A[jjj])])
+                    if (len(self.XtddAll_A[jjj]) > 0):
+                        XAll_A[jjj] = sparse.hstack([sparse.block_diag(self.XpAll_A[jjj], format='csr'),
+                                                     sparse.vstack(self.XtddAll_A[jjj]),
+                                                     sparse.vstack(self.XkpAll_A[jjj])]).tocsr()
+                    else:
+                        XAll_A[jjj] = sparse.hstack([sparse.block_diag(self.XpAll_A[jjj], format='csr'),
+                                                     sparse.vstack(self.XkpAll_A[jjj])]).tocsr()
                 else:
-                    XAll_A[jjj] = sparse.vstack(self.XkpAll_A[jjj])
+                    if (len(self.XtddAll_A[jjj]) > 0):
+                        XAll_A[jjj] = sparse.hstack([sparse.vstack(self.XtddAll_A[jjj]),
+                                                     sparse.vstack(self.XkpAll_A[jjj])]).tocsr()
+                    else:
+                        XAll_A[jjj] = sparse.vstack(self.XkpAll_A[jjj]).tocsr()
 
                 if (len(self.XpAll_B[jjj]) > 0):
-                    XAll_B[jjj] = sparse.hstack([sparse.block_diag(self.XpAll_B[jjj], format='csr'), sparse.vstack(self.XkpAll_B[jjj])])
+                    if (len(self.XtddAll_B[jjj]) > 0):
+                        XAll_B[jjj] = sparse.hstack([sparse.block_diag(self.XpAll_B[jjj], format='csr'),
+                                                     sparse.vstack(self.XtddAll_B[jjj]),
+                                                     sparse.vstack(self.XkpAll_B[jjj])]).tocsr()
+                    else:
+                        XAll_B[jjj] = sparse.hstack([sparse.block_diag(self.XpAll_B[jjj], format='csr'),
+                                                     sparse.vstack(self.XkpAll_B[jjj])]).tocsr()
                 else:
-                    XAll_B[jjj] = sparse.vstack(self.XkpAll_B[jjj])
+                    if (len(self.XtddAll_B[jjj]) > 0):
+                        XAll_B[jjj] = sparse.hstack([sparse.vstack(self.XtddAll_B[jjj]),
+                                                     sparse.vstack(self.XkpAll_B[jjj])]).tocsr()
+                    else:
+                        XAll_B[jjj] = sparse.vstack(self.XkpAll_B[jjj]).tocsr()
+
+                ## print(jjj, acsconstants.CHIP_NUMBER[jjj], XAll_A[jjj].shape, XAll_B[jjj].shape, XAll_A[jjj].format)
+                ## print(sparse.vstack(self.XtddAll_A[jjj]))
+                ## print(sparse.vstack(self.XtddAll_B[jjj]))
 
                 self.xyRawAll[jjj] = np.vstack(self.xyRawAll[jjj])
 
@@ -1960,12 +2035,16 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 self.XpAll_B[jjj]  = None
                 self.XkpAll_A[jjj] = None
                 self.XkpAll_B[jjj] = None
+                self.XtddAll_A[jjj] = None
+                self.XtddAll_B[jjj] = None
 
 
             del self.XpAll_A
             del self.XkpAll_A
             del self.XpAll_B
             del self.XkpAll_B
+            del self.XtddAll_A
+            del self.XtddAll_B
             gc.collect()
 
             elapsedTime = time.time() - startTime
@@ -2057,8 +2136,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
             scalerArrayAll_B = []
 
             for jjj, chip in enumerate(self.chip_numbers):
-                P_A = self.nImages * self.nParsIndiv_A[jjj] + self.nParsK * self.nParsSpline_A[jjj]
-                P_B = self.nImages * self.nParsIndiv_B[jjj] + self.nParsK * self.nParsSpline_B[jjj]
+                P_A = self.nImages * self.nParsIndiv_A[jjj] + N_PARS_TDD * self.nStraightLinePars_A[jjj] + self.nParsK * self.nParsSpline_A[jjj]
+                P_B = self.nImages * self.nParsIndiv_B[jjj] + N_PARS_TDD * self.nStraightLinePars_B[jjj] + self.nParsK * self.nParsSpline_B[jjj]
 
                 print("CHIP {}:".format(chip))
                 print("P_A = {0:d}".format(P_A))
@@ -2069,12 +2148,30 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 thisScalerArrayAll_B = np.zeros(P_B)
 
                 if (self.nParsIndiv_A[jjj] > 0):
-                    thisScalerArrayAll_A[:self.nImages * self.nParsIndiv_A[jjj]]  = np.tile(self.scalerArray[self.indivParsIndices_A[jjj]], self.nImages)
-                thisScalerArrayAll_A[self.nImages  * self.nParsIndiv_A[jjj]:] = np.repeat(self.scalerArray[self.splineParsIndices_A[jjj]], self.nParsK)
+                    thisScalerArrayAll_A[:self.nImages * self.nParsIndiv_A[jjj]]  = np.tile(
+                        self.scalerArray[self.indivParsIndices_A[jjj]], self.nImages)
+
+                if (self.nStraightLinePars_A[jjj] > 0):
+                    start = self.nImages * self.nParsIndiv_A[jjj]
+                    end   = start + N_PARS_TDD * self.nStraightLinePars_A[jjj]
+                    thisScalerArrayAll_A[start:end] = np.repeat(self.scalerArray[self.straightLinePars_A[jjj]],
+                                                                N_PARS_TDD)
+
+                thisScalerArrayAll_A[-self.nParsK * self.nParsSpline_A[jjj]:] = np.repeat(
+                    self.scalerArray[self.splineParsIndices_A[jjj]], self.nParsK)
 
                 if (self.nParsIndiv_B[jjj] > 0):
-                    thisScalerArrayAll_B[:self.nImages * self.nParsIndiv_B[jjj]]  = np.tile(self.scalerArray[self.indivParsIndices_B[jjj]], self.nImages)
-                thisScalerArrayAll_B[self.nImages  * self.nParsIndiv_B[jjj]:] = np.repeat(self.scalerArray[self.splineParsIndices_B[jjj]], self.nParsK)
+                    thisScalerArrayAll_B[:self.nImages * self.nParsIndiv_B[jjj]]  = np.tile(
+                        self.scalerArray[self.indivParsIndices_B[jjj]], self.nImages)
+
+                if (self.nStraightLinePars_B[jjj] > 0):
+                    start = self.nImages * self.nParsIndiv_B[jjj]
+                    end   = start + N_PARS_TDD * self.nStraightLinePars_B[jjj]
+                    thisScalerArrayAll_B[start:end] = np.repeat(self.scalerArray[self.straightLinePars_B[jjj]],
+                                                                N_PARS_TDD)
+
+                thisScalerArrayAll_B[-self.nParsK * self.nParsSpline_B[jjj]:] = np.repeat(
+                    self.scalerArray[self.splineParsIndices_B[jjj]], self.nParsK)
 
                 scalerArrayAll_A.append(thisScalerArrayAll_A)
                 scalerArrayAll_B.append(thisScalerArrayAll_B)
@@ -2101,7 +2198,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
             xLabel, yLabel = r'$X$ [pix]', r'$Y$ [pix]'
 
             ## Plotting residuals
-            xSize2 = 12
+            xSize2 = 10
             ySize2 = 0.5 * xSize2
 
             nRows2 = 2
@@ -2117,6 +2214,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 indivDataFilename   = indivDataFilenames[jjj]
                 modelCoeffsFilename = modelCoeffsFilenames[jjj]
                 outTableFilename    = outTableFilenames[jjj]
+                if self.straight_line_fit:
+                    straightLineFilename = straightLineFilenames[jjj]
 
                 if (self.individualZP or (chip == 2)):
                     dxs   = [self.dxAll[jjj]]
@@ -2261,7 +2360,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                   "Elapsed time: {0}".format(convertTime(elapsedTime)))
 
                             if makePlots:
-                                xSize = 8
+                                xSize = 4
                                 ySize = xSize
 
                                 fig = plt.figure(figsize=(xSize, ySize), rasterized=True)
@@ -2300,7 +2399,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                 ax.legend(frameon=True)
 
                                 ax.set_title(
-                                    '{0:s}, $p$ = {1:d}, $k$ = {2:d}, $n_k$ = {3:d}, iter1 {4:d}, iter2 {5:d}'.format(
+                                    '{0:s}, $p$ = {1:d}\n$k$ = {2:d}, $n_k$ = {3:d}\niter1 {4:d}, iter2 {5:d}'.format(
                                         chipTitle, self.pOrder, self.kOrder, self.nKnots, iteration + 1, iteration2 + 1))
 
                                 pp1.savefig(fig)
@@ -2308,7 +2407,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                 plt.close(fig=fig)
 
                                 fig2, axes2 = plt.subplots(figsize=(xSize2, ySize2), nrows=nRows2, ncols=nCols2,
-                                                           rasterized=True)
+                                                           width_ratios=[2, 1], rasterized=True, sharex='col',
+                                                           sharey='row')
 
                                 xLabels = [r'$X_{\rm raw}$ [pix]', r'$Y_{\rm raw}$ [pix]']
                                 yLabels = [r'$\Delta U$ [pix]', r'$\Delta V$ [pix]']
@@ -2362,8 +2462,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                         axes2[axis1, axis2].fill_between([xMin[axis2], xMax[axis2]], [resMin, resMin],
                                                                          y2=[resMax, resMax], alpha=0.2, zorder=3)
 
-                                        axes2[axis1, axis2].set_xlabel(xLabels[axis2])
-                                        axes2[axis1, axis2].set_ylabel(yLabels[axis1])
+                                        ## axes2[axis1, axis2].set_xlabel(xLabels[axis2])
+                                        ## axes2[axis1, axis2].set_ylabel(yLabels[axis1])
 
                                         ## axes2[axis1, axis2].xaxis.set_major_locator(ticker.MultipleLocator(dX))
                                         ## axes2[axis1, axis2].xaxis.set_minor_locator(ticker.MultipleLocator(dMX))
@@ -2380,6 +2480,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                 yMaxMin = np.nanmax(np.abs(np.array([yMin, yMax])))
 
                                 for axis1 in range(NAXIS):
+                                    axes2[1, axis1].set_xlabel(xLabels[axis1])
+                                    axes2[axis1, 0].set_ylabel(yLabels[axis1])
                                     for axis2 in range(NAXIS):
                                         axes2[axis1, axis2].set_ylim([-yMaxMin, +yMaxMin])
 
@@ -2392,7 +2494,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                         chipTitle, self.pOrder, self.kOrder, self.nKnots, iteration + 1,
                                         iteration2 + 1))
 
-                                plt.subplots_adjust(wspace=0.25, hspace=0.3)
+                                plt.subplots_adjust(wspace=0.0, hspace=0.0)
 
                                 pp2.savefig(fig2, bbox_inches='tight', dpi=300)
 
@@ -2410,22 +2512,29 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                         if ((weightSumDiff < 1.e-13) or (iteration2 + 1) == (N_ITER_INNER)):
                             ## Find the shift and rotation of the reference coordinates
                             ## using the new zero-th order coefficients and rotation angle
-                            end_A = self.nImages * self.nParsIndiv_A[jjj]
-                            end_B = self.nImages * self.nParsIndiv_B[jjj]
+                            end_A1 = self.nImages * self.nParsIndiv_A[jjj]
+                            end_B1 = self.nImages * self.nParsIndiv_B[jjj]
 
-                            thisCoeffsA = np.zeros((2, self.nImages), dtype=float)
+                            end_A2 = self.nImages * self.nParsIndiv_A[jjj] + N_PARS_TDD * self.nStraightLinePars_A[jjj]
+                            end_B2 = self.nImages * self.nParsIndiv_B[jjj] + N_PARS_TDD * self.nStraightLinePars_B[jjj]
+
+                            thisCoeffsA = np.zeros((self.n_chips, self.nImages), dtype=float)
                             thisCoeffsB = np.zeros_like(thisCoeffsA)
                             for ppp, thisP in enumerate([0, 2]):
                                 if thisP in self.indivParsIndices_A[jjj]:
                                     ## print("Getting individual A{} coefficients...".format(thisP+1))
                                     iii = np.argwhere(self.indivParsIndices_A[jjj] == thisP).flatten()[0]
                                     ## print(thisP, iii)
-                                    thisCoeffsA[ppp] = coeffsA[iii:end_A:self.nParsIndiv_A[jjj]]
+                                    thisCoeffsA[ppp] = coeffsA[iii:end_A1:self.nParsIndiv_A[jjj]]
+                                elif thisP in self.straightLinePars_A[jjj]:
+                                    iii = np.argwhere(self.straightLinePars_A[jjj] == thisP).flatten()[0]
+                                    start = end_A1 + iii * N_PARS_TDD
+                                    thisCoeffsA[ppp] = coeffsA[start] + self.dtAll[jjj] * coeffsA[start+1]
                                 elif thisP in self.splineParsIndices_A[jjj]:
                                     ## print("Getting A{} coefficients from time-dependent model...".format(thisP+1))
                                     iii = np.argwhere(self.splineParsIndices_A[jjj] == thisP).flatten()[0]
                                     ## print(thisP, iii)
-                                    start = end_A + iii * self.nParsK
+                                    start = end_A2 + iii * self.nParsK
                                     end   = start + self.nParsK
 
                                     thisCoeffsA[ppp] = self.XtAll @ coeffsA[start:end]
@@ -2434,12 +2543,16 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                     ## print("Getting individual B{} coefficients...".format(thisP+1))
                                     iii = np.argwhere(self.indivParsIndices_B[jjj] == thisP).flatten()[0]
                                     ## print(thisP, iii)
-                                    thisCoeffsB[ppp] = coeffsB[iii:end_B:self.nParsIndiv_B[jjj]]
+                                    thisCoeffsB[ppp] = coeffsB[iii:end_B1:self.nParsIndiv_B[jjj]]
+                                elif thisP in self.straightLinePars_B[jjj]:
+                                    iii = np.argwhere(self.straightLinePars_B[jjj] == thisP).flatten()[0]
+                                    start = end_B1 + iii * N_PARS_TDD
+                                    thisCoeffsB[ppp] = coeffsB[start] + self.dtAll[jjj] * coeffsB[start+1]
                                 elif thisP in self.splineParsIndices_B[jjj]:
                                     ## print("Getting B{} coefficients from time-dependent model...".format(thisP+1))
                                     iii = np.argwhere(self.splineParsIndices_B[jjj] == thisP).flatten()[0]
                                     ## print(thisP, iii)
-                                    start = end_B + iii * self.nParsK
+                                    start = end_B2 + iii * self.nParsK
                                     end   = start + self.nParsK
 
                                     thisCoeffsB[ppp] = self.XtAll @ coeffsB[start:end]
@@ -2485,6 +2598,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                 self._parseIndividualAndSplineCoefficientsDataFrame(jjj, chip, coeffsA, coeffsB,
                                                                    modelCoeffsFilename=modelCoeffsFilename,
+                                                                   straightLineModelFilename=straightLineFilename,
                                                                    indivDataFilename=indivDataFilename)
 
                 xiPred  = (X_A.multiply(scalerArrayAll_A[jjj])) @ coeffsA
@@ -2514,6 +2628,9 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                                       ignore_index=True)
             df_spline_coeffs = pd.concat(
                 [pd.read_csv(modelCoeffsFilename) for modelCoeffsFilename in modelCoeffsFilenames], ignore_index=True)
+
+            df_straight_line_models = pd.concat(
+                [pd.read_csv(straightLineFilename) for straightLineFilename in straightLineFilenames], ignore_index=True)
 
             self.data = self._getOutputDataFrame(self.pOrder)
 
@@ -2703,6 +2820,13 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                             for p in self.indivParsIndices_B[jjj]:
                                 thisCoeffsB[p, 0] = self._getIndividualCoeffs(rootname, p, 1, chip, df_indiv_data)
+
+                            for p in self.straightLinePars_A[jjj]:
+                                thisCoeffsA[p, 0] = self._getTDDCoeffs(p, 0, chip, df_straight_line_models,
+                                                                       t_acs.utc.decimalyear)
+                            for p in self.straightLinePars_B[jjj]:
+                                thisCoeffsB[p, 0] = self._getTDDCoeffs(p, 1, chip, df_straight_line_models,
+                                                                       t_acs.utc.decimalyear)
 
                             for p in self.splineParsIndices_A[jjj]:
                                 thisCoeffsA[p, 0] = Xt @ self._getSplineCoeffs(p, 0, chip, df_spline_coeffs)
@@ -3229,7 +3353,7 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             del fcorr
 
                         if self.make_lithographic_and_filter_mask_corrections and (not self.own_d2imtable):
-                            print("USING NON-SIP CORRECTIONS FROM THE FILE HEADER")
+                            ## print("USING NON-SIP CORRECTIONS FROM THE FILE HEADER")
                             w = WCS(hdu, hduList)
 
                             XC, YC = w.det2im(np.array(hst1pass[['X', 'Y']][selection].to_pandas()) -
@@ -3253,6 +3377,20 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                             for k in range(self.nParsK):
                                 Xkp_B[:, ii * self.nParsK + k] = Xt[0, k] * Xp[:, p]
 
+                        if (self.nStraightLinePars_A[jjj].size > 0):
+                            Xtdd_A = np.zeros((Xp.shape[0], N_PARS_TDD * self.nStraightLinePars_A[jjj]))
+                            for ii, p in enumerate(self.straightLinePars_A[jjj]):
+                                Xtdd_A[:, ii * N_PARS_TDD] = Xp[:, p]
+                                Xtdd_A[:, ii * N_PARS_TDD + 1] = Xp[:, p] * (t_acs.utc.decimalyear - self.tdd_date)
+                            self.XtddAll_A[jjj].append(sparse.csr_matrix(Xtdd_A, dtype='d'))
+
+                        if (self.nStraightLinePars_B[jjj].size > 0):
+                            Xtdd_B = np.zeros((Xp.shape[0], N_PARS_TDD * self.nStraightLinePars_B[jjj]))
+                            for ii, p in enumerate(self.straightLinePars_B[jjj]):
+                                Xtdd_B[:, ii * N_PARS_TDD] = Xp[:, p]
+                                Xtdd_B[:, ii * N_PARS_TDD + 1] = Xp[:, p] * (t_acs.utc.decimalyear - self.tdd_date)
+                            self.XtddAll_B[jjj].append(sparse.csr_matrix(Xtdd_B, dtype='d'))
+
                         if (self.indivParsIndices_A[jjj].size > 0):
                             self.XpAll_A[jjj].append(Xp[:, self.indivParsIndices_A[jjj]])
                         if (self.indivParsIndices_B[jjj].size > 0):
@@ -3272,7 +3410,8 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                         self.plateIDAll[jjj].append(np.full(nData, i, dtype=int))
                         self.indicesAll[jjj].append(np.argwhere(selection).flatten())
 
-                        self.tAll[jjj].append(np.full(nData, t_acs.decimalyear))
+                        self.tAll[jjj].append(np.full(nData, t_acs.utc.decimalyear))
+                        self.dtAll[jjj].append(np.full(nData, t_acs.utc.decimalyear - self.tdd_date))
 
                         self.rootnamesAll[jjj].append(np.full(nData, rootname, dtype=object))
 
@@ -3348,6 +3487,9 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 columns_indiv.append(r'{0:s}_{1:d}'.format(acsconstants.COEFF_LABELS[1], p + 1))
         return columns_indiv
 
+    def _getColumnNamesForStraightLineModels(self):
+        return ['p', 'coeff_label', 'chip', 'tdd_date', 'constant', 'slope']
+
     def _getColumnNamesForSplineCoefficients(self):
         columns_model = ['p', 'coeff_label', 'chip']
 
@@ -3358,16 +3500,20 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
     def _parseIndividualAndSplineCoefficientsDataFrame(self, jjj, chip, coeffsA, coeffsB,
                                                        modelCoeffsFilename='./splineCoeffs.csv',
+                                                       straightLineModelFilename='./straightLineCoefficients.csv',
                                                        indivDataFilename='./individualCoeffs.csv'):
         data_indiv = [self.rootnames, self.tObs, np.full_like(self.tObs, chip, dtype=int)]
+        data_straightLine = []
         data_model = []
 
         columns_indiv = self._getColumnNamesForIndividualCoefficients(jjj)
+        columns_straight_line = self._getColumnNamesForStraightLineModels()
         columns_model = self._getColumnNamesForSplineCoefficients()
 
         for p in range(self.nParsSIP):
             for axis in range(acsconstants.NAXIS):
                 coeffsIndiv = None
+                coeffsStraightLineModel = None
                 coeffsModel = None
 
                 if ((p in self.indivParsIndices_A[jjj]) or (p in self.indivParsIndices_B[jjj])):
@@ -3385,23 +3531,48 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
                         coeffsIndiv = coeffsB[iii:end:jump]
 
+                if ((p in self.straightLinePars_A[jjj]) or (p in self.straightLinePars_B[jjj])):
+                    if (axis == 0) and (p in self.straightLinePars_A[jjj]):
+                        iii   = np.argwhere(self.straightLinePars_A[jjj] == p).flatten()[0]
+                        start = self.nImages * self.nParsIndiv_A[jjj]
+                        end   = start + N_PARS_TDD
+
+                        coeffsStraightLineModel = coeffsA[start:end]
+
+                    elif (axis == 1) and (p in self.straightLinePars_B[jjj]):
+                        iii   = np.argwhere(self.straightLinePars_B[jjj] == p).flatten()[0]
+                        start = self.nImages * self.nParsIndiv_B[jjj]
+                        end   = start + N_PARS_TDD
+
+                        coeffsStraightLineModel = coeffsB[start:end]
+
                 if ((p in self.splineParsIndices_A[jjj]) or (p in self.splineParsIndices_B[jjj])):
                     if (axis == 0) and (p in self.splineParsIndices_A[jjj]):
                         iii   = np.argwhere(self.splineParsIndices_A[jjj] == p).flatten()[0]
-                        start = self.nImages * self.nParsIndiv_A[jjj] + iii * self.nParsK
+                        start = (self.nImages * self.nParsIndiv_A[jjj] + N_PARS_TDD * self.nStraightLinePars_A[jjj] +
+                                 iii * self.nParsK)
                         end   = start + self.nParsK
 
                         coeffsModel = coeffsA[start:end]
 
                     elif (axis == 1) and (p in self.splineParsIndices_B[jjj]):
                         iii   = np.argwhere(self.splineParsIndices_B[jjj] == p).flatten()[0]
-                        start = self.nImages * self.nParsIndiv_B[jjj] + iii * self.nParsK
+                        start = (self.nImages * self.nParsIndiv_B[jjj] + N_PARS_TDD * self.nStraightLinePars_B[jjj] +
+                                 iii * self.nParsK)
                         end   = start + self.nParsK
 
                         coeffsModel = coeffsB[start:end]
 
                 if (coeffsIndiv is not None):
                     data_indiv.append(coeffsIndiv)
+
+                if (coeffsStraightLineModel is not None):
+                    dataLine = [p, r'{0:s}_{1:d}'.format(acsconstants.COEFF_LABELS[axis], p + 1), chip, self.tdd_date]
+
+                    for coefficient in coeffsStraightLineModel:
+                        dataLine.append(coefficient)
+
+                    data_straightLine.append(dataLine)
 
                 if (coeffsModel is not None):
                     dataLine = [p, r'{0:s}_{1:d}'.format(acsconstants.COEFF_LABELS[axis], p + 1), chip]
@@ -3420,6 +3591,11 @@ class TimeDependentBSplineEstimator(SIPEstimator):
 
         df_indiv_data.to_csv(indivDataFilename, index=False)
 
+        if self.straight_line_fit:
+            df_straight_line = pd.DataFrame(data_straightLine, columns=columns_straight_line)
+
+            df_straight_line.to_csv(straightLineModelFilename, index=False)
+
     def _getIndividualCoeffs(self, rootname, p, axis, chip, df):
         sel = df['rootname'].str.contains(rootname) & (df['chip'] == chip)
         if (df[sel].size > 0):
@@ -3430,6 +3606,13 @@ class TimeDependentBSplineEstimator(SIPEstimator):
                 return 0.0
         else:
             return 0.0
+
+    def _getTDDCoeffs(self, p, axis, chip, df, t):
+        sel = (df['coeff_label'] == '{0:s}_{1:d}'.format(acsconstants.COEFF_LABELS[axis], p + 1)) & (df['chip'] == chip)
+        c, m, tdd_date = df.loc[sel, ['constant', 'slope', 'tdd_date']].values.T
+        return c + m * (t - tdd_date)
+
+
 
     def _getSplineCoeffs(self, p, axis, chip, df):
         sel = (df['coeff_label'] == '{0:s}_{1:d}'.format(acsconstants.COEFF_LABELS[axis], p + 1)) & (df['chip'] == chip)
