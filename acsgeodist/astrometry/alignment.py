@@ -9,7 +9,7 @@ from astropy.time import Time
 from astropy.visualization import ZScaleInterval
 from astropy import wcs
 from matplotlib.backends.backend_pdf import PdfPages
-from matplotlib import pyplot as plt, ticker
+from matplotlib import colors, pyplot as plt, ticker
 import numpy as np
 from photutils.aperture import CircularAperture
 from sklearn.linear_model import LinearRegression
@@ -46,6 +46,8 @@ class WCSAlignment:
 
     refStarColor    = '#ca0020'  ## RED
     nonRefStarColor = '#0571b0'  ## BLUE
+
+    PHASE_CORR_CONTRAST = 1.0e+3
 
     plotting.def_plot_values_large(usetex=False)
 
@@ -322,13 +324,16 @@ class WCSAlignment:
                         best_idx = np.unravel_index(argsort[-1], corrIm.shape)
                         second_best_idx = np.unravel_index(argsort[-2], corrIm.shape)
 
-                        contrast = corrIm[best_idx] / corrIm[second_best_idx]
+                        maxCorr = corrIm[best_idx]
+
+                        contrast = maxCorr / corrIm[second_best_idx]
 
                         print("SHIFT:", shiftX, shiftY)
                         print("CONTRAST:", contrast)
 
                         if ((abs(shiftX) < WCSAlignment.MAX_SHIFT) and (abs(shiftY) < WCSAlignment.MAX_SHIFT)):
-                            ## Display the 2d phase correlation image on the main plot and the 1d phase correlation on the top and right subplots
+                            ## Display the 2d phase correlation image on the main plot and the 1d phase correlation
+                            ## on the top and right subplots
                             xSize2 = 8
                             ySize2 = xSize2
 
@@ -336,21 +341,16 @@ class WCSAlignment:
                                                      sharey='row', width_ratios=[1.0, 0.5],
                                                      height_ratios=[0.5, 1.0], rasterized=True)
 
+                            log10Range = np.log10(WCSAlignment.PHASE_CORR_CONTRAST)
+                            log10Extension = 0.1 * log10Range
+                            extension = 10.0 ** log10Extension
+
+                            vmax = maxCorr * extension
+                            vmin = maxCorr / WCSAlignment.PHASE_CORR_CONTRAST / extension
+
+                            ## print(log10Range, log10Extension, extension, maxCorr, vmin, vmax)
+
                             ## ax2[1,0].set_aspect('equal')
-
-                            vmin2, vmax2 = ZScaleInterval(contrast=0.1, max_iterations=5).get_limits(corrIm)
-
-                            ax2[1, 0].imshow(corrIm, aspect='auto', interpolation='None', vmin=vmin2,
-                                             vmax=vmax2)
-
-                            ax2[1, 0].plot((corrIm.shape[1] // 2), (corrIm.shape[0] // 2), 'r+')
-
-                            ax2[1, 0].plot(corrIdx[1], corrIdx[0], 'wx')
-
-                            ax2[1, 0].xaxis.set_major_locator(ticker.AutoLocator())
-                            ax2[1, 0].xaxis.set_minor_locator(ticker.AutoMinorLocator())
-                            ax2[1, 0].yaxis.set_major_locator(ticker.AutoLocator())
-                            ax2[1, 0].yaxis.set_minor_locator(ticker.AutoMinorLocator())
 
                             ## We don't need this plot so set it to invisible
                             ax2[0, 1].set_visible(False)
@@ -363,20 +363,44 @@ class WCSAlignment:
 
                             ax2[0, 0].xaxis.set_major_locator(ticker.AutoLocator())
                             ax2[0, 0].xaxis.set_minor_locator(ticker.AutoMinorLocator())
-                            ax2[0, 0].yaxis.set_major_locator(ticker.AutoLocator())
-                            ax2[0, 0].yaxis.set_minor_locator(ticker.AutoMinorLocator())
+
+                            ax2[0, 0].set_yscale('log')
+
+                            ax2[0, 0].set_ylim(vmin, vmax)
+                            ## ax2[0, 0].yaxis.set_major_locator(ticker.AutoLocator())
+                            ## ax2[0, 0].yaxis.set_minor_locator(ticker.AutoMinorLocator())
 
                             ## This is the aux plot where we make the 1d phase correlation along y-axis, at the point that passes
                             ## through the maximum x.
                             ax2[1, 1].plot(corrIm[:, corrIdx[1]], np.arange(corrIm.shape[0]), 'b-', linewidth=1)
 
-                            ax2[1, 1].xaxis.set_major_locator(ticker.AutoLocator())
-                            ax2[1, 1].xaxis.set_minor_locator(ticker.AutoMinorLocator())
+                            ## ax2[1, 1].xaxis.set_major_locator(ticker.AutoLocator())
+                            ## ax2[1, 1].xaxis.set_minor_locator(ticker.AutoMinorLocator())
                             ax2[1, 1].yaxis.set_major_locator(ticker.AutoLocator())
                             ax2[1, 1].yaxis.set_minor_locator(ticker.AutoMinorLocator())
 
+                            ax2[1, 1].set_xscale('log')
+                            ax2[1, 1].set_xlim(vmin, vmax)
+
                             ax2[1, 1].set_xlabel(r'Prob. Density')
                             ax2[1, 1].set_xlabel(r'Correlation')
+
+                            ## vmin2, vmax2 = ZScaleInterval(contrast=0.1, max_iterations=5).get_limits(corrIm)
+
+                            ax2[1, 0].imshow(corrIm, aspect='auto', interpolation='None',
+                                             norm=colors.LogNorm(vmin=vmin, vmax=vmax))
+
+                            ax2[1, 0].plot((corrIm.shape[1] // 2), (corrIm.shape[0] // 2), 'r+')
+
+                            ax2[1, 0].plot(corrIdx[1], corrIdx[0], 'wx')
+
+                            ax2[1, 0].xaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[1, 0].xaxis.set_minor_locator(ticker.AutoMinorLocator())
+                            ax2[1, 0].yaxis.set_major_locator(ticker.AutoLocator())
+                            ax2[1, 0].yaxis.set_minor_locator(ticker.AutoMinorLocator())
+
+                            ax2[1, 0].set_xlabel(r'$x$ [pix]')
+                            ax2[1, 0].set_ylabel(r'$y$ [pix]')
 
                             plt.subplots_adjust(wspace=0.0, hspace=0.0)
 
